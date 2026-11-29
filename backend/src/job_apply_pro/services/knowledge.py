@@ -11,7 +11,10 @@ from uuid import uuid4
 
 from job_apply_pro.ai.registry import AIRegistryError
 from job_apply_pro.documents.claims import propose_claims
-from job_apply_pro.documents.extractors import DocumentIngestionOptions, extract_document
+from job_apply_pro.documents.extractors import (
+    DocumentIngestionOptions,
+    extract_document,
+)
 from job_apply_pro.documents.generator import render_tailored_document
 from job_apply_pro.domain.ai import (
     AIGatewayRequest,
@@ -34,6 +37,7 @@ from job_apply_pro.domain.applications import (
     SubmittedDocumentEvidence,
 )
 from job_apply_pro.domain.candidate import CandidateBackup, ContactDetails
+from job_apply_pro.domain.job_discovery import REVIEWED_SOURCES
 from job_apply_pro.domain.jobs import JobRequirement
 from job_apply_pro.domain.knowledge import (
     AnswerLibraryCreate,
@@ -255,7 +259,7 @@ class CandidateKnowledgeService:
         if job is None:
             raise LookupError(f"Job {application.job_id} was not found")
         self._profile(application.profile_id)
-        if job.source == "greenhouse-public" and _reviewed_requirements is None:
+        if job.source in REVIEWED_SOURCES and _reviewed_requirements is None:
             raise CandidateKnowledgeConflictError(
                 "Use Reviewed Job Readiness to approve source requirements and "
                 "qualification before selecting a resume"
@@ -275,7 +279,12 @@ class CandidateKnowledgeService:
         excluded = set(command.excluded_document_ids)
         target_tokens = self._plain_tokens(
             " ".join(
-                [job.title, job.employer, *preferred_tags, *[item.text for item in requirements]]
+                [
+                    job.title,
+                    job.employer,
+                    *preferred_tags,
+                    *[item.text for item in requirements],
+                ]
             )
         )
         title_tokens = self._plain_tokens(job.title)
@@ -289,7 +298,13 @@ class CandidateKnowledgeService:
             version = max(versions, key=lambda item: (item.version, item.created_at, item.id))
             extraction = self.get_extraction(version.id)
             metadata_tokens = self._plain_tokens(
-                " ".join([document.display_name, document.variant_label, *document.job_family_tags])
+                " ".join(
+                    [
+                        document.display_name,
+                        document.variant_label,
+                        *document.job_family_tags,
+                    ]
+                )
             )
             content_tokens = self._plain_tokens(extraction.plain_text)
             evidence_tokens = metadata_tokens | content_tokens
@@ -356,7 +371,11 @@ class CandidateKnowledgeService:
                 )
             )
         recommendations.sort(
-            key=lambda item: (-item.score, item.variant_label.casefold(), item.document_id)
+            key=lambda item: (
+                -item.score,
+                item.variant_label.casefold(),
+                item.document_id,
+            )
         )
         if not recommendations:
             raise CandidateKnowledgeConflictError(
@@ -391,7 +410,11 @@ class CandidateKnowledgeService:
     ) -> DocumentSelectionAudit:
         request = DocumentSelectionRequest.model_validate(
             approval.model_dump(
-                exclude={"document_version_id", "review_fingerprint", "confirmation_phrase"}
+                exclude={
+                    "document_version_id",
+                    "review_fingerprint",
+                    "confirmation_phrase",
+                }
             )
         )
         preview = self.preview_document_selection(request)
@@ -496,7 +519,11 @@ class CandidateKnowledgeService:
                 results = self._ai_gateway.rerank(
                     AIRerankRequest(
                         query=" ".join(
-                            [job.title, job.employer, *[item.text for item in requirements]]
+                            [
+                                job.title,
+                                job.employer,
+                                *[item.text for item in requirements],
+                            ]
                         ),
                         documents=[claim.statement for claim in deterministic_ranked],
                         limit=len(deterministic_ranked),
@@ -1021,7 +1048,9 @@ class CandidateKnowledgeService:
         return " ".join(match.group(0).casefold() for match in TOKEN_PATTERN.finditer(question))
 
     @staticmethod
-    def _answer_validation_rules(command: ApplicationAnswerDraftRequest) -> dict[str, object]:
+    def _answer_validation_rules(
+        command: ApplicationAnswerDraftRequest,
+    ) -> dict[str, object]:
         choices = [choice.strip() for choice in command.choices]
         if any(not choice or len(choice) > 500 for choice in choices):
             raise CandidateKnowledgeError("Answer choices must contain 1 to 500 characters")
@@ -1190,13 +1219,20 @@ class CandidateKnowledgeService:
                                 "job_title": job.title,
                                 "character_limit": command.character_limit,
                                 "evidence": [
-                                    {"claim_id": item.source_id, "statement": item.content}
+                                    {
+                                        "claim_id": item.source_id,
+                                        "statement": item.content,
+                                    }
                                     for item in evidence
                                 ],
                             },
                             output_schema={
                                 "type": "object",
-                                "required": ["answer", "evidence_claim_ids", "needs_user"],
+                                "required": [
+                                    "answer",
+                                    "evidence_claim_ids",
+                                    "needs_user",
+                                ],
                                 "properties": {
                                     "answer": {
                                         "type": "string",
@@ -1248,7 +1284,11 @@ class CandidateKnowledgeService:
                     limitations = ["Model-generated draft requires user review."]
                     if bool(response.content["needs_user"]):
                         limitations.append("The model explicitly requested user input.")
-                except (AIGatewayError, AIRegistryError, CandidateKnowledgeError) as error:
+                except (
+                    AIGatewayError,
+                    AIRegistryError,
+                    CandidateKnowledgeError,
+                ) as error:
                     limitations.append(
                         f"Governed AI drafting failed safely: {type(error).__name__}."
                     )
@@ -1262,16 +1302,19 @@ class CandidateKnowledgeService:
             job_id=application.job_id,
             revision=1,
             encrypted_question=self._cipher.encrypt_bytes(
-                command.question.encode(), context=f"application-answer:{answer_id}:question"
+                command.question.encode(),
+                context=f"application-answer:{answer_id}:question",
             ),
             encrypted_normalized_question=self._cipher.encrypt_bytes(
-                normalized.encode(), context=f"application-answer:{answer_id}:normalized"
+                normalized.encode(),
+                context=f"application-answer:{answer_id}:normalized",
             ),
             canonical_field=command.canonical_field,
             answer_kind=command.answer_kind,
             validation_rules=validation_rules,
             encrypted_value=self._cipher.encrypt_bytes(
-                (answer_value or "").encode(), context=f"application-answer:{answer_id}:value"
+                (answer_value or "").encode(),
+                context=f"application-answer:{answer_id}:value",
             ),
             status=status,
             source_type=source_type,
@@ -1279,7 +1322,11 @@ class CandidateKnowledgeService:
             library_answer_id=None,
             evidence_claim_ids=evidence_ids,
             retrieval_results=[
-                {"source_type": item.source_type, "source_id": item.source_id, "score": item.score}
+                {
+                    "source_type": item.source_type,
+                    "source_id": item.source_id,
+                    "score": item.score,
+                }
                 for item in retrieved
             ],
             provider_id=provider_id,
@@ -1332,7 +1379,8 @@ class CandidateKnowledgeService:
             update={
                 "revision": record.revision + 1,
                 "encrypted_value": self._cipher.encrypt_bytes(
-                    typed_answer.encode(), context=f"application-answer:{answer_id}:value"
+                    typed_answer.encode(),
+                    context=f"application-answer:{answer_id}:value",
                 ),
                 "status": ApplicationAnswerStatus.REVIEWED,
                 "source_type": ApplicationAnswerSource.USER_REVIEWED,

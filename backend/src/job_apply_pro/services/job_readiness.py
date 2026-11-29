@@ -5,7 +5,11 @@ import json
 from uuid import uuid4
 
 from job_apply_pro.domain.applications import Application
-from job_apply_pro.domain.job_discovery import SOURCE, GreenhouseJobReview
+from job_apply_pro.domain.job_discovery import (
+    REVIEWED_SOURCES,
+    GreenhouseJobReview,
+    ReviewedJobSource,
+)
 from job_apply_pro.domain.job_readiness import (
     QUALIFICATION_CONFIRMATION,
     READINESS_POLICY,
@@ -39,15 +43,27 @@ from job_apply_pro.domain.knowledge import (
 )
 from job_apply_pro.domain.workflow import WorkflowState, utc_now
 from job_apply_pro.security.encryption import DecryptionError
-from job_apply_pro.services.knowledge import CandidateKnowledgeError, CandidateKnowledgeService
-from job_apply_pro.storage.job_readiness_repository import EARLY_STATES, JobReadinessRepository
-from job_apply_pro.storage.repository_contracts import CandidateKnowledgeRepositoryProtocol
+from job_apply_pro.services.knowledge import (
+    CandidateKnowledgeError,
+    CandidateKnowledgeService,
+)
+from job_apply_pro.storage.job_readiness_repository import (
+    EARLY_STATES,
+    JobReadinessRepository,
+)
+from job_apply_pro.storage.repository_contracts import (
+    CandidateKnowledgeRepositoryProtocol,
+)
 
 
 def fingerprint(value: object) -> str:
     return hashlib.sha256(
         json.dumps(
-            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+            value,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
         ).encode()
     ).hexdigest()
 
@@ -65,16 +81,20 @@ class JobReadinessService:
 
     def _source(
         self, application_id: str
-    ) -> tuple[Application, Job, GreenhouseJobReview, str, list[SourceSpan]]:
+    ) -> tuple[Application, Job, ReviewedJobSource, str, list[SourceSpan]]:
         application, job = self._repository.application_job(application_id)
-        source = self._repository.source(job.id) if job.source == SOURCE else None
+        source = self._repository.source(job.id) if job.source in REVIEWED_SOURCES else None
         if source is None or application.state not in EARLY_STATES:
             raise JobReadinessError(
-                "Only saved public Greenhouse jobs before portal execution "
-                "support this local review"
+                "Only saved reviewed jobs before portal execution support this local review"
             )
         if (
-            job.external_id != f"{source.board_token}:{source.posting_id}"
+            job.external_id
+            != (
+                f"{source.board_token}:{source.posting_id}"
+                if isinstance(source, GreenhouseJobReview)
+                else source.external_id
+            )
             or job.title != source.title
             or job.employer != source.employer
             or job.location != source.location
@@ -83,7 +103,10 @@ class JobReadinessService:
         ):
             raise JobReadinessError("Saved job and source disagree; local readiness is blocked")
         source_hash = fingerprint(
-            {"job": job.model_dump(mode="json"), "source": source.model_dump(mode="json")}
+            {
+                "job": job.model_dump(mode="json"),
+                "source": source.model_dump(mode="json"),
+            }
         )
         # Server-issued exact full lines, not inferred requirements. Line IDs also
         # distinguish repeated identical text. No renderer-supplied offsets/text.
@@ -98,7 +121,8 @@ class JobReadinessService:
             )
         spans = [
             SourceSpan(
-                id=fingerprint({"source": source_hash, "line": index, "text": line}), text=line
+                id=fingerprint({"source": source_hash, "line": index, "text": line}),
+                text=line,
             )
             for index, line in lines
         ]
@@ -184,7 +208,10 @@ class JobReadinessService:
         )
 
     def _valid_requirements(
-        self, review: RequirementsReview | None, source_hash: str, spans: list[SourceSpan]
+        self,
+        review: RequirementsReview | None,
+        source_hash: str,
+        spans: list[SourceSpan],
     ) -> bool:
         if review is None or review.source_fingerprint != source_hash:
             return False
@@ -201,7 +228,9 @@ class JobReadinessService:
 
     @staticmethod
     def _valid_qualification(
-        review: QualificationReview | None, requirements: RequirementsReview, candidate_hash: str
+        review: QualificationReview | None,
+        requirements: RequirementsReview,
+        candidate_hash: str,
     ) -> bool:
         return bool(
             review
@@ -221,7 +250,7 @@ class JobReadinessService:
             "state": application.state,
         }
         if (
-            job.source != SOURCE
+            job.source not in REVIEWED_SOURCES
             or application.state not in EARLY_STATES
             or self._repository.source(job.id) is None
         ):
@@ -237,7 +266,7 @@ class JobReadinessService:
                 qualification_review=None,
                 selection_review=None,
                 allowed_actions=[],
-                notice="This local review supports saved public Greenhouse jobs "
+                notice="This local review supports saved reviewed jobs "
                 "before portal execution only.",
             )
         _, _, source, source_hash, spans = self._source(application_id)
@@ -306,7 +335,10 @@ class JobReadinessService:
             raise JobReadinessError("Requirement span is not in this saved source")
         requirements = [
             ReviewedRequirement(
-                id=span.id, span_id=span.id, text=span.text, classification=choices[span.id]
+                id=span.id,
+                span_id=span.id,
+                text=span.text,
+                classification=choices[span.id],
             )
             for span in spans
             if span.id in choices
@@ -362,7 +394,10 @@ class JobReadinessService:
                     "REQUIREMENTS",
                     command.review_fingerprint,
                     RequirementsReview(
-                        **preview.model_dump(), id=identity, revision=revision, created_at=now
+                        **preview.model_dump(),
+                        id=identity,
+                        revision=revision,
+                        created_at=now,
                     ),
                 )
         return self.snapshot(command.application_id)
@@ -456,7 +491,11 @@ class JobReadinessService:
             preview = self.preview_qualification(
                 QualificationRequest.model_validate(
                     command.model_dump(
-                        exclude={"review_fingerprint", "approve_eligibility", "confirmation_phrase"}
+                        exclude={
+                            "review_fingerprint",
+                            "approve_eligibility",
+                            "confirmation_phrase",
+                        }
                     )
                 )
             )
@@ -565,6 +604,7 @@ class JobReadinessService:
         application, requirements, qualification = self._require_qualification(
             command.application_id
         )
+        _, job = self._repository.application_job(application.id)
         projected = [
             JobRequirement(
                 id=item.id,
@@ -573,7 +613,7 @@ class JobReadinessService:
                 text=item.text,
                 required=item.classification == "MANDATORY",
                 evidence={
-                    "source": SOURCE,
+                    "source": job.source,
                     "source_fingerprint": requirements.source_fingerprint,
                     "requirements_review_id": requirements.id,
                     "span_id": item.span_id,

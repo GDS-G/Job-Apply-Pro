@@ -2,3 +2,7 @@ out/
 coverage/
 node_modules/
 backend-dist/
+
+backend-dist-validation-*/
+
+browser-dist/

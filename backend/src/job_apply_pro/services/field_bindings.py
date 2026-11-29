@@ -72,10 +72,14 @@ class ApplicationFieldBindingService:
         errors = self._compatibility_errors(answer, field)
         label_words = self._words(field.label)
         canonical_words = self._words(answer.canonical_field.replace(".", " ").replace("_", " "))
-        question = self._cipher.decrypt_bytes(
-            answer.encrypted_question or "",
-            context=f"application-answer:{answer.id}:question",
-        ).decode()
+        question = (
+            self._cipher.decrypt_bytes(
+                answer.encrypted_question,
+                context=f"application-answer:{answer.id}:question",
+            ).decode()
+            if answer.encrypted_question is not None
+            else ""
+        )
         question_words = self._words(question)
         if canonical_words and canonical_words.issubset(label_words):
             confidence = 1.0

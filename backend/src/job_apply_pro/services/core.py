@@ -6,6 +6,7 @@ from job_apply_pro.domain.candidate import (
     CandidateProfile,
     CandidateProfileCreate,
     CandidateStatus,
+    CandidateSummary,
     ContactDetails,
 )
 from job_apply_pro.domain.checkpoints import (
@@ -42,6 +43,9 @@ class CoreService:
         self._applications = applications
         self._checkpoints = checkpoints
         self._cipher = cipher
+
+    def list_candidates(self) -> list[CandidateSummary]:
+        return self._candidates.list_summaries()
 
     def create_candidate(self, command: CandidateProfileCreate) -> CandidateProfile:
         profile_id = str(uuid4())

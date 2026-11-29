@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from job_apply_pro.domain.job_discovery import GreenhouseJobReview
+from job_apply_pro.domain.job_discovery import ReviewedJobSource
 from job_apply_pro.domain.knowledge import CandidateClaim, DocumentSelectionPreview
 from job_apply_pro.domain.workflow import WorkflowState
 
@@ -158,7 +158,7 @@ class JobReadinessSnapshot(ReviewModel):
         "READY",
         "STALE",
     ]
-    source: GreenhouseJobReview | None
+    source: ReviewedJobSource | None
     source_fingerprint: str | None
     spans: list[SourceSpan]
     evidence_claims: list[CandidateClaim]

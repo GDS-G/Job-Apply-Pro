@@ -15,7 +15,7 @@ def _configuration(
     monkeypatch.setenv("JAP_DATABASE_URL", url)
     monkeypatch.setenv("JAP_WORKSPACE_ROOT", str(tmp_path))
     get_settings.cache_clear()
-    return url, Config("backend/alembic.ini")
+    return url, Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
 
 
 def test_calendar_claim_migration_preserves_valid_history_and_seeds_oldest(

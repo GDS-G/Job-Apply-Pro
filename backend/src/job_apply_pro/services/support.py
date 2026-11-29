@@ -33,7 +33,7 @@ def _database_bytes(database_url: str) -> int:
 
 
 class SupportService:
-    BUILD_NAME = "Reviewed LinkedIn Job Identity"
+    BUILD_NAME = "Reviewed LinkedIn Saved Jobs and Readiness"
 
     def __init__(
         self,

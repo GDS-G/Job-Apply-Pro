@@ -21,6 +21,7 @@ from job_apply_pro.domain.browser import (
     BrowserSessionCreate,
     BrowserSessionSnapshot,
     BrowserSessionState,
+    BrowserStructuredJobPosting,
     BrowserTab,
 )
 from job_apply_pro.domain.greenhouse_form import GreenhouseFormAction
@@ -33,6 +34,7 @@ from job_apply_pro.domain.portals import (
     SupervisedPortalLinkNavigationApproval,
     SupervisedPortalLinkNavigationReview,
     SupervisedPortalRunCreate,
+    SupervisedPortalRunSnapshot,
     SupervisedPortalRunState,
     SupervisedPortalSubmissionApproval,
 )
@@ -44,7 +46,9 @@ from job_apply_pro.services.supervised_portals import (
     SupervisedPortalStateError,
     parse_portal_allowlist,
 )
-from job_apply_pro.storage.supervised_portal_repository import SupervisedPortalRepository
+from job_apply_pro.storage.supervised_portal_repository import (
+    SupervisedPortalRepository,
+)
 
 
 def _observation(
@@ -54,6 +58,7 @@ def _observation(
     visible_text: str,
     controls: list[dict[str, object]] | None = None,
     headings: list[dict[str, object]] | None = None,
+    structured_job_postings: list[dict[str, object]] | None = None,
     url: str | None = None,
 ) -> BrowserObservation:
     page_url = url or f"https://www.linkedin.com/jobs/{page_type.casefold()}"
@@ -67,6 +72,11 @@ def _observation(
         page_type=page_type,
         page_fingerprint=fingerprint,
         headings=[BrowserHeading.model_validate(value) for value in headings or []],
+        structured_job_postings=[
+            BrowserStructuredJobPosting.model_validate(value)
+            for value in structured_job_postings or []
+        ],
+        structured_job_postings_complete=structured_job_postings is not None,
         tabs=[BrowserTab(index=0, url=page_url, title="LinkedIn fixture", active=True)],
         accessibility_snapshot="",
         visible_text=visible_text,
@@ -501,6 +511,206 @@ def test_linkedin_job_identity_rejects_other_portal_authority(
 
     with pytest.raises(SupervisedPortalPolicyError, match="LINKEDIN runs only"):
         service.review_linkedin_job_identity(run.id)
+
+
+def test_linkedin_job_posting_is_read_only_and_bound_to_identity(
+    session: Session,
+) -> None:
+    detail = _observation(
+        page_type="JOB_DETAIL",
+        fingerprint="linkedin-posting-v1",
+        visible_text="LinkedIn Senior Platform Engineer Apply",
+        url="https://www.linkedin.com/jobs/view/456",
+        headings=[{"level": 1, "text": "Senior Platform Engineer"}],
+        structured_job_postings=[
+            {
+                "title": "Senior Platform Engineer",
+                "employer": "Example Systems",
+                "location": "Chicago, IL, US",
+                "description": "Build reliable systems.",
+                "source_url": "https://www.linkedin.com/jobs/view/456",
+                "identifier": "456",
+            }
+        ],
+    )
+    browser = _Browser(detail)
+    service = _service(session, browser)
+    run = _start(service)
+
+    review = service.review_linkedin_job_posting(run.id)
+
+    assert review.run_id == run.id
+    assert review.browser_session_id == run.browser_session_id
+    assert str(review.source_url) == "https://www.linkedin.com/jobs/view/456"
+    assert review.external_id == "456"
+    assert review.title == "Senior Platform Engineer"
+    assert review.employer == "Example Systems"
+    assert review.location == "Chicago, IL, US"
+    assert review.description == "Build reliable systems."
+    assert review.description_hash == hashlib.sha256(review.description.encode()).hexdigest()
+    assert len(review.identity_review_fingerprint) == 64
+    assert len(review.review_fingerprint) == 64
+    assert browser.executed == []
+    assert browser.state is BrowserSessionState.USER_TAKEOVER
+
+
+@pytest.mark.parametrize(
+    "postings",
+    [
+        [],
+        [
+            {
+                "title": "Senior Platform Engineer",
+                "employer": "Example Systems",
+                "location": None,
+                "description": "First record.",
+                "source_url": None,
+                "identifier": None,
+            },
+            {
+                "title": "Senior Platform Engineer",
+                "employer": "Example Systems",
+                "location": None,
+                "description": "Second record.",
+                "source_url": None,
+                "identifier": None,
+            },
+        ],
+    ],
+)
+def test_linkedin_job_posting_requires_one_structured_record(
+    session: Session, postings: list[dict[str, object]]
+) -> None:
+    detail = _observation(
+        page_type="JOB_DETAIL",
+        fingerprint="linkedin-posting-v1",
+        visible_text="LinkedIn Senior Platform Engineer Apply",
+        url="https://www.linkedin.com/jobs/view/456",
+        headings=[{"level": 1, "text": "Senior Platform Engineer"}],
+        structured_job_postings=postings,
+    )
+    service = _service(session, _Browser(detail))
+    run = _start(service)
+
+    with pytest.raises(SupervisedPortalPolicyError, match="exactly one bounded"):
+        service.review_linkedin_job_posting(run.id)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("title", "Different role", "title does not match"),
+        ("source_url", "https://www.linkedin.com/jobs/view/999", "URL does not match"),
+        ("identifier", "999", "identifier does not match"),
+    ],
+)
+def test_linkedin_job_posting_rejects_structured_identity_mismatch(
+    session: Session, field: str, value: str, message: str
+) -> None:
+    posting: dict[str, object] = {
+        "title": "Senior Platform Engineer",
+        "employer": "Example Systems",
+        "location": None,
+        "description": "Build reliable systems.",
+        "source_url": "https://www.linkedin.com/jobs/view/456",
+        "identifier": "456",
+    }
+    posting[field] = value
+    detail = _observation(
+        page_type="JOB_DETAIL",
+        fingerprint="linkedin-posting-v1",
+        visible_text="LinkedIn Senior Platform Engineer Apply",
+        url="https://www.linkedin.com/jobs/view/456",
+        headings=[{"level": 1, "text": "Senior Platform Engineer"}],
+        structured_job_postings=[posting],
+    )
+    service = _service(session, _Browser(detail))
+    run = _start(service)
+
+    with pytest.raises(SupervisedPortalPolicyError, match=message):
+        service.review_linkedin_job_posting(run.id)
+
+
+def test_linkedin_job_posting_rejects_change_after_identity_review(
+    session: Session,
+) -> None:
+    detail = _observation(
+        page_type="JOB_DETAIL",
+        fingerprint="linkedin-posting-v1",
+        visible_text="LinkedIn Senior Platform Engineer Apply",
+        url="https://www.linkedin.com/jobs/view/456",
+        headings=[{"level": 1, "text": "Senior Platform Engineer"}],
+        structured_job_postings=[
+            {
+                "title": "Senior Platform Engineer",
+                "employer": "Example Systems",
+                "location": None,
+                "description": "Build reliable systems.",
+                "source_url": None,
+                "identifier": None,
+            }
+        ],
+    )
+    changed = detail.model_copy(update={"page_fingerprint": "linkedin-posting-v2"})
+    service = _service(session, _Browser(detail, observe_observations=[detail, changed]))
+    run = _start(service)
+
+    with pytest.raises(SupervisedPortalStateError, match="page changed"):
+        service.review_linkedin_job_posting(run.id)
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_linkedin_job_posting_requires_complete_explicit_identity_evidence(
+    session: Session, complete: bool
+) -> None:
+    detail = _observation(
+        page_type="JOB_DETAIL",
+        fingerprint="linkedin-posting-v1",
+        visible_text="LinkedIn Senior Platform Engineer Apply",
+        url="https://www.linkedin.com/jobs/view/456",
+        headings=[{"level": 1, "text": "Senior Platform Engineer"}],
+        structured_job_postings=[
+            {
+                "title": "Senior Platform Engineer",
+                "employer": "Example Systems",
+                "description": "Build reliable systems.",
+            }
+        ],
+    ).model_copy(update={"structured_job_postings_complete": complete})
+    browser = _Browser(detail)
+    service = _service(session, browser)
+    run = _start(service)
+
+    with pytest.raises(SupervisedPortalPolicyError):
+        service.review_linkedin_job_posting(run.id)
+    assert browser.executed == []
+
+
+def test_linkedin_job_posting_rejects_concurrently_changed_capture(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    detail = _observation(
+        page_type="JOB_DETAIL",
+        fingerprint="linkedin-posting-v1",
+        visible_text="LinkedIn Senior Platform Engineer Apply",
+        url="https://www.linkedin.com/jobs/view/456",
+        headings=[{"level": 1, "text": "Senior Platform Engineer"}],
+    )
+    browser = _Browser(detail)
+    service = _service(session, browser)
+    run = SupervisedPortalRunSnapshot.model_validate(_start(service))
+    calls = 0
+
+    def captured_run(run_id: str) -> SupervisedPortalRunSnapshot:
+        nonlocal calls
+        assert run_id == run.id
+        calls += 1
+        return run if calls == 1 else run.model_copy(update={"page_fingerprint": "new-capture"})
+
+    monkeypatch.setattr(service, "_active", captured_run)
+    with pytest.raises(SupervisedPortalStateError, match="capture changed"):
+        service.review_linkedin_job_posting(run.id)
+    assert browser.executed == []
 
 
 def test_reviewed_link_navigation_reproves_page_and_rejects_injected_authority(

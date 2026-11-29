@@ -30,7 +30,9 @@ jobs:
           cache: pip
           cache-dependency-path: backend/pyproject.toml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm dependency:security:test
       - run: pnpm audit --audit-level high
+      - run: python -m pip install --upgrade pip==26.2
       - run: python -m pip install -e "./backend[dev]"
       - run: python -m pip_audit
 

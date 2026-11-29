@@ -384,7 +384,7 @@ def test_media_migration_round_trip_and_fresh_repository_persistence(
     monkeypatch.setenv("JAP_DATABASE_URL", database_url)
     get_settings.cache_clear()
     try:
-        config = Config("backend/alembic.ini")
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
         command.upgrade(config, "20260812_0022")
         command.upgrade(config, "20260814_0023")
         command.upgrade(config, "20260814_0023")

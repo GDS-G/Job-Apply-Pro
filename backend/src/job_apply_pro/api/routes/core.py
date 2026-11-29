@@ -5,7 +5,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from job_apply_pro.domain.applications import Application, ApplicationCreate
-from job_apply_pro.domain.candidate import CandidateBackup, CandidateProfile, CandidateProfileCreate
+from job_apply_pro.domain.candidate import (
+    CandidateBackup,
+    CandidateProfile,
+    CandidateProfileCreate,
+    CandidateSummary,
+)
 from job_apply_pro.domain.checkpoints import CheckpointCreate, WorkflowCheckpoint
 from job_apply_pro.domain.jobs import Job, JobCreate
 from job_apply_pro.security.encryption import DecryptionError, SensitiveDataCipher
@@ -59,6 +64,11 @@ def _translate_error(error: Exception) -> HTTPException:
             detail="Encrypted data could not be authenticated",
         )
     raise error
+
+
+@router.get("/candidates", response_model=list[CandidateSummary])
+def list_candidates(service: CoreServiceDependency) -> list[CandidateSummary]:
+    return service.list_candidates()
 
 
 @router.post("/candidates", response_model=CandidateProfile, status_code=status.HTTP_201_CREATED)

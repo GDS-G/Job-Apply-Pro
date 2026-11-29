@@ -1,0 +1,22 @@
+diff --git a/src/sprintf.js b/src/sprintf.js
+--- a/src/sprintf.js
++++ b/src/sprintf.js
+@@ -184,6 +184,18 @@
+                     throw new Error('[sprintf] mixing positional and named placeholders is not (yet) supported')
+                 }
+ 
++                // Bound per-placeholder work before argument coercion or allocation.
++                // Keep precision as a string: the formatter treats captured '0' as present.
++                if (match[6] !== undefined && Number(match[6]) > 65536) {
++                    match[6] = '65536'
++                }
++                if (match[7] !== undefined && /[efg]/.test(match[8])) {
++                    match[7] = String(Math.max(
++                        match[8] === 'g' ? 1 : 0,
++                        Math.min(100, Number(match[7]))
++                    ))
++                }
++
+                 parse_tree.push(
+                     {
+                         placeholder: match[0],

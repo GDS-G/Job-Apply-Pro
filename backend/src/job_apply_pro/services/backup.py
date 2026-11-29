@@ -85,7 +85,7 @@ class DisabledCloudBackupProvider:
 
 
 class BackupService:
-    SCHEMA_REVISION = "20260915_0030"
+    SCHEMA_REVISION = "20261108_0040"
     RESTORE_PHRASE = "APPLY VERIFIED RESTORE"
 
     def __init__(
@@ -243,9 +243,11 @@ class BackupService:
         )
 
     def apply_offline(self, plan_id: str, command: RestoreConfirmation) -> RestorePlan:
+        from job_apply_pro.services.provider_setup import invalidate_provider_setup_reviews
         from job_apply_pro.storage.restore_gate_repository import workspace_access
 
         with workspace_access(self._database_path.parent, restore=True):
+            invalidate_provider_setup_reviews()
             return self._apply_documents_owned(plan_id, command)
 
     def _apply_documents_owned(self, plan_id: str, command: RestoreConfirmation) -> RestorePlan:

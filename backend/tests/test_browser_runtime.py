@@ -71,6 +71,24 @@ class _FixtureHandler(BaseHTTPRequestHandler):
                   <label>Portal password <input name="portal_password" type="password"
                     value="fixture-secret"></label>
                   <button type="button" onclick="location.href='/experience'">Continue</button>
+                  <script type="application/ld+json">
+                    {
+                      "@context": "https://schema.org",
+                      "@graph": [{
+                        "@type": "JobPosting",
+                        "title": "Fixture Engineer",
+                        "hiringOrganization": {"name": "Example Systems"},
+                        "jobLocation": {"address": {
+                          "addressLocality": "Chicago",
+                          "addressRegion": "IL",
+                          "addressCountry": "US"
+                        }},
+                        "description": "<p>Build <strong>reliable</strong> systems.</p>",
+                        "identifier": {"value": "456"}
+                      }]
+                    }
+                  </script>
+                  <script type="application/ld+json">{"@type":"Organization"}</script>
                   <script>
                     full_name.value = localStorage.getItem('full_name') || '';
                     email.value = localStorage.getItem('email') || '';
@@ -529,6 +547,15 @@ def test_browser_runtime_verifies_direct_navigation_by_exact_url(
             assert [(heading.level, heading.text) for heading in started.observation.headings] == [
                 (1, "Candidate identity")
             ]
+            assert len(started.observation.structured_job_postings) == 1
+            assert started.observation.structured_job_postings_complete
+            posting = started.observation.structured_job_postings[0]
+            assert posting.title == "Fixture Engineer"
+            assert posting.employer == "Example Systems"
+            assert posting.location == "Chicago, IL, US"
+            assert posting.description == "Build reliable systems."
+            assert posting.source_url is None
+            assert posting.identifier == "456"
             target_url = f"{origin}/experience"
             result = service.execute_action(
                 started.id,
@@ -548,6 +575,7 @@ def test_browser_runtime_verifies_direct_navigation_by_exact_url(
             assert [(heading.level, heading.text) for heading in result.observation.headings] == [
                 (1, "Experience")
             ]
+            assert result.observation.structured_job_postings == []
             assert result.observation.previous_action == BrowserActionKind.NAVIGATE.value
             service.stop(started.id)
     finally:
@@ -1718,7 +1746,10 @@ def test_observation_resolves_aria_labelledby_to_exact_locators(
             ).verified
 
             shift = controls["shift"]
-            assert [option.label for option in shift.options] == ["Day shift", "Night shift"]
+            assert [option.label for option in shift.options] == [
+                "Day shift",
+                "Night shift",
+            ]
             assert shift.options[0].locator == SemanticLocator(
                 strategy=LocatorStrategy.ROLE,
                 value="radio",

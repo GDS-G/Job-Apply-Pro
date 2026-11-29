@@ -26,6 +26,15 @@ class CandidateProfileCreate(BaseModel):
     contact: ContactDetails
 
 
+class CandidateSummary(BaseModel):
+    """Profile picker metadata without contact data or decrypted candidate facts."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    display_name: str
+
+
 class CandidateProfile(BaseModel):
     model_config = ConfigDict(frozen=True)
 

@@ -19,10 +19,15 @@ const mocks = vi.hoisted(() => ({
   appQuit: vi.fn(),
   key: vi.fn(async () => "synthetic-key"),
   createSupervisor: vi.fn(),
+  registerCapabilities: vi.fn(),
+  readCapabilities: vi.fn(),
   shutdown: vi.fn<() => Promise<void>>(async () => undefined),
   prepareUpdate: vi.fn<() => Promise<void>>(async () => undefined),
   start: vi.fn(async () => undefined),
   notificationStop: vi.fn(),
+  notificationRefresh: vi.fn(async () => undefined),
+  updateStatus: vi.fn(),
+  backendState: "degraded",
   errorBox: vi.fn(),
   admission: vi.fn<() => void>(),
   recovery: vi.fn(async () => "cancelled" as const),
@@ -77,10 +82,12 @@ vi.mock("./backend-supervisor.js", () => ({
     prepareUpdate = mocks.prepareUpdate;
     start = mocks.start;
     onStatus = vi.fn();
-    status = {
-      state: "degraded",
-      message: "Synthetic restore is still writing; keep the app open.",
-    };
+    get status() {
+      return {
+        state: mocks.backendState,
+        message: "Synthetic restore is still writing; keep the app open.",
+      };
+    }
     client = {};
   },
 }));
@@ -100,13 +107,21 @@ vi.mock("./notification-manager.js", () => ({
     initialize = async () => undefined;
     stop = mocks.notificationStop;
     onStatus = vi.fn();
-    refresh = async () => undefined;
+    refresh = mocks.notificationRefresh;
   },
 }));
 vi.mock("./notification-state-store.js", () => ({
   FileNotificationStateStore: class {},
 }));
 vi.mock("./workbench-ipc.js", () => ({ registerWorkbenchIpc: vi.fn() }));
+vi.mock("./runtime-capability-ipc.js", () => ({
+  registerRuntimeCapabilityIpc: mocks.registerCapabilities,
+}));
+vi.mock("./runtime-capabilities.js", () => ({
+  RuntimeCapabilityStore: class {
+    read = mocks.readCapabilities;
+  },
+}));
 vi.mock("./update-manager.js", () => ({
   UpdateManager: class {
     constructor(
@@ -117,7 +132,7 @@ vi.mock("./update-manager.js", () => ({
       mocks.installGate = beforeInstall;
     }
     check = async () => undefined;
-    onStatus = vi.fn();
+    onStatus = mocks.updateStatus;
   },
 }));
 
@@ -132,9 +147,20 @@ describe("desktop terminal lifecycle callers", () => {
     mocks.windows.length = 0;
     mocks.lock = true;
     mocks.packaged = false;
+    mocks.backendState = "degraded";
     mocks.installGate = undefined;
     vi.clearAllMocks();
     mocks.key.mockImplementation(async () => "synthetic-key");
+    mocks.readCapabilities.mockReturnValue({
+      schema_version: 1,
+      revision: 0,
+      capabilities: {
+        browser_enabled: false,
+        field_execution_enabled: false,
+        submission_review_enabled: false,
+        providers: [],
+      },
+    });
     mocks.shutdown.mockImplementation(async () => undefined);
     mocks.prepareUpdate.mockImplementation(async () => undefined);
     mocks.admission.mockImplementation(() => undefined);
@@ -150,6 +176,24 @@ describe("desktop terminal lifecycle callers", () => {
     vi.unstubAllEnvs();
   });
 
+  it("refreshes update notifications only after authenticated backend readiness", async () => {
+    mocks.backendState = "starting";
+    await import("./index.js");
+    await settle();
+    const onUpdate = mocks.updateStatus.mock.calls[0]![0] as (
+      value: object,
+    ) => void;
+    onUpdate({ state: "CHECKING" });
+    expect(mocks.notificationRefresh).not.toHaveBeenCalled();
+    mocks.backendState = "ready";
+    onUpdate({ state: "UP_TO_DATE" });
+    await settle();
+    expect(mocks.notificationRefresh).toHaveBeenCalledTimes(1);
+    mocks.backendState = "degraded";
+    onUpdate({ state: "ERROR" });
+    expect(mocks.notificationRefresh).toHaveBeenCalledTimes(1);
+  });
+
   it("acquires single-instance ownership before any key or backend initialization", async () => {
     mocks.lock = false;
     await import("./index.js");
@@ -158,6 +202,8 @@ describe("desktop terminal lifecycle callers", () => {
     expect(mocks.key).not.toHaveBeenCalled();
     expect(mocks.createSupervisor).not.toHaveBeenCalled();
     expect(mocks.admission).not.toHaveBeenCalled();
+    expect(mocks.readCapabilities).not.toHaveBeenCalled();
+    expect(mocks.registerCapabilities).not.toHaveBeenCalled();
   });
 
   it("shows static lost-key preservation guidance and quits before opening backend services", async () => {
@@ -253,11 +299,36 @@ describe("desktop terminal lifecycle callers", () => {
         backendExecutable:
           "C:\\synthetic\\resources\\backend\\job-apply-pro-backend.exe",
         browserEngine: "msedge",
+        browserRuntimePath: "C:\\synthetic\\resources\\playwright-browsers",
       }),
     );
     expect(mocks.recovery).not.toHaveBeenCalled();
+    expect(mocks.readCapabilities).toHaveBeenCalledOnce();
+    expect(mocks.registerCapabilities).toHaveBeenCalledOnce();
+    expect(mocks.createSupervisor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        capabilities: {
+          browser_enabled: false,
+          field_execution_enabled: false,
+          submission_review_enabled: false,
+          providers: [],
+        },
+      }),
+    );
     expect(mocks.start).toHaveBeenCalledOnce();
     expect(mocks.installGate).toBeTypeOf("function");
+  });
+
+  it("does not start a backend or overwrite invalid capability settings", async () => {
+    mocks.readCapabilities.mockImplementation(() => {
+      throw new Error("Invalid capability settings");
+    });
+    await import("./index.js");
+    await settle();
+    expect(mocks.createSupervisor).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.registerCapabilities).not.toHaveBeenCalled();
+    expect(mocks.appQuit).toHaveBeenCalledOnce();
   });
 
   it("enters recovery-only startup if a guard appears while loading an existing key", async () => {

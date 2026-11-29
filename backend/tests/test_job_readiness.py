@@ -6,7 +6,11 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from job_apply_pro.domain.job_discovery import GreenhouseImportRequest
+from job_apply_pro.domain.job_discovery import (
+    GreenhouseImportRequest,
+    GreenhouseImportResult,
+    LinkedInImportResult,
+)
 from job_apply_pro.domain.job_readiness import (
     QUALIFICATION_CONFIRMATION,
     REQUIREMENTS_CONFIRMATION,
@@ -47,27 +51,38 @@ from job_apply_pro.storage.repositories import (
     CandidateRepository,
     JobRepository,
 )
+from linkedin_saved_source_fixtures import CaptureFixture
 from test_greenhouse_discovery_import import profile
 from test_greenhouse_discovery_import import service as importer
 from test_greenhouse_public_client import BOARD, POSTING_ID, client_for, posting, review
 
+pytestmark = pytest.mark.parametrize("fixture", ["greenhouse", "linkedin"], indirect=True)
+
 
 class Fixture:
-    def __init__(self, session: Session, root: Path) -> None:
+    def __init__(self, session: Session, root: Path, provider: str = "greenhouse") -> None:
         self.session = session
         self.profile_id = profile(session)
-        client = client_for(
-            {**posting(), "content": "<p>Python is mandatory.</p><p>Docker is preferred.</p>"}
-        )
-        source = review(client)
-        saved = importer(session, client).import_job(
-            GreenhouseImportRequest(
-                board_token=BOARD,
-                posting_id=POSTING_ID,
-                profile_id=self.profile_id,
-                review_fingerprint=source.review_fingerprint,
+        saved: GreenhouseImportResult | LinkedInImportResult
+        if provider == "linkedin":
+            capture = CaptureFixture(session, self.profile_id)
+            saved = capture.service.import_job(capture.run_id, capture.command())
+        else:
+            client = client_for(
+                {
+                    **posting(),
+                    "content": "<p>Python is mandatory.</p><p>Docker is preferred.</p>",
+                }
             )
-        )
+            source = review(client)
+            saved = importer(session, client).import_job(
+                GreenhouseImportRequest(
+                    board_token=BOARD,
+                    posting_id=POSTING_ID,
+                    profile_id=self.profile_id,
+                    review_fingerprint=source.review_fingerprint,
+                )
+            )
         assert saved.workflow
         self.application_id = saved.workflow.application_id
         self.cipher = SensitiveDataCipher(StaticKeyProvider(b"g" * 32))
@@ -96,7 +111,8 @@ class Fixture:
         self.version_id = document.version.id
         for claim in document.proposed_claims:
             self.documents.review_claim(
-                claim.id, ClaimReview(approved=True, permitted_use=ClaimPermittedUse.APPLICATIONS)
+                claim.id,
+                ClaimReview(approved=True, permitted_use=ClaimPermittedUse.APPLICATIONS),
             )
         self.claim_ids = [
             claim.id for claim in self.service.snapshot(self.application_id).evidence_claims
@@ -169,11 +185,13 @@ class Fixture:
 
 
 @pytest.fixture
-def fixture(session: Session, tmp_path: Path) -> Fixture:
-    return Fixture(session, tmp_path)
+def fixture(session: Session, tmp_path: Path, request: pytest.FixtureRequest) -> Fixture:
+    return Fixture(session, tmp_path, provider=getattr(request, "param", "greenhouse"))
 
 
-def test_real_progression_is_reviewed_atomic_encrypted_and_replay_safe(fixture: Fixture) -> None:
+def test_real_progression_is_reviewed_atomic_encrypted_and_replay_safe(
+    fixture: Fixture,
+) -> None:
     initial = fixture.service.snapshot(fixture.application_id)
     assert initial.state is WorkflowState.DEDUPLICATED
     assert initial.status == "REQUIREMENTS_REVIEW"
@@ -198,7 +216,9 @@ def test_real_progression_is_reviewed_atomic_encrypted_and_replay_safe(fixture: 
     assert fixture.session.scalar(select(func.count(JobRequirementRow.id))) == 0
     assert fixture.session.scalar(select(func.count(DocumentSelectionAuditRow.id))) == 1
     events = fixture.session.scalars(
-        select(WorkflowEventRow).order_by(WorkflowEventRow.sequence)
+        select(WorkflowEventRow)
+        .where(WorkflowEventRow.workflow_id == selected.workflow_id)
+        .order_by(WorkflowEventRow.sequence)
     ).all()
     assert [item.next_state for item in events] == [
         "DEDUPLICATED",
@@ -241,7 +261,9 @@ def test_unknown_or_contradicted_mandatory_evidence_blocks_clearance(
         fixture.service.approve_qualification(fixture.qualification(status=status))
 
 
-def test_public_job_cannot_bypass_readiness_via_generic_resume_selection(fixture: Fixture) -> None:
+def test_public_job_cannot_bypass_readiness_via_generic_resume_selection(
+    fixture: Fixture,
+) -> None:
     with pytest.raises(CandidateKnowledgeConflictError, match="Reviewed Job Readiness"):
         fixture.documents.preview_document_selection(
             DocumentSelectionRequest(application_id=fixture.application_id)
@@ -278,7 +300,9 @@ def test_changed_candidate_evidence_invalidates_qualification_approval(
     assert fixture.service.snapshot(fixture.application_id).state is WorkflowState.DEDUPLICATED
 
 
-def test_same_score_requirement_change_invalidates_resume_review(fixture: Fixture) -> None:
+def test_same_score_requirement_change_invalidates_resume_review(
+    fixture: Fixture,
+) -> None:
     fixture.ready_to_select()
     stale = fixture.selection()
     fixture.requirements(["MANDATORY", "MANDATORY"])
@@ -411,7 +435,9 @@ def test_qualification_rejects_incomplete_or_unrelated_evidence(
         fixture.service.preview_qualification(QualificationRequest.model_validate(data))
 
 
-def test_keyword_overlap_never_automatically_produces_supported_findings(fixture: Fixture) -> None:
+def test_keyword_overlap_never_automatically_produces_supported_findings(
+    fixture: Fixture,
+) -> None:
     fixture.requirements()
     command = fixture.qualification(status="UNKNOWN", approve=False)
     result = fixture.service.approve_qualification(command)
@@ -445,7 +471,8 @@ def test_tampered_immutable_resume_bytes_block_selection(fixture: Fixture) -> No
     assert version
     Path(version.storage_path).write_text(
         fixture.cipher.encrypt_bytes(
-            b"Different bytes with valid encryption", context=f"document:{version.id}:file"
+            b"Different bytes with valid encryption",
+            context=f"document:{version.id}:file",
         ),
         encoding="ascii",
     )
@@ -501,7 +528,8 @@ def test_linked_nonresume_and_older_version_bytes_are_current_evidence(
     )
     for claim in imported.proposed_claims:
         fixture.documents.review_claim(
-            claim.id, ClaimReview(approved=True, permitted_use=ClaimPermittedUse.APPLICATIONS)
+            claim.id,
+            ClaimReview(approved=True, permitted_use=ClaimPermittedUse.APPLICATIONS),
         )
         fixture.claim_ids.append(claim.id)
     original = fixture.knowledge.get_version_record(imported.version.id)

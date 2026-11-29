@@ -1,0 +1,11 @@
+# Submission and scheduled admission restore barriers
+
+Schema 20261107_0037 adds final_submission_receipts. Schema 20261107_0038 adds scheduled_application_grants. Both tables are explicitly compiled restore-history roots and exact-set tables. Restoring a backup cannot add an old grant, remove a consumed admission, replace a terminal receipt, roll back revocation or reset an uncertain attempt. These guarantees also apply when no separate mutation audit exists.
+
+Restore inspection checks reviewed column declarations, nullability, keys, foreign keys, unique constraints, named indexes and bounded status values before reading history. Final submission preserves uniqueness per application and per candidate/job pair. Scheduled authority retains its application, authorization, schedule and candidate relationships; admission ownership is validated against its retained occurrence and reservation evidence.
+
+Encrypted payloads use record-specific contexts: `final-submission:{id}:v1` and `scheduled-application:{id}:v1`. Restoration authenticates their complete historical meaning and checks plaintext headers against the authenticated records. It does not invoke providers, use the browser, dispatch jobs, refresh reviews, reactivate authority, retire records or reconcile uncertain outcomes. Current expiry, runtime epoch, candidate eligibility and changed account configuration must not rewrite valid historical evidence.
+
+The preceding supported schema revisions are accepted only with their precisely known later tables absent. Schema 0036 requires both new tables absent; 0037 requires only scheduled_application_grants absent. Earlier supported schemas continue to require their original missing tables plus these two. A database falsely stamped as an older revision while retaining a later table, or a current database missing a new table, is rejected. Legacy empty-workspace rules are unchanged.
+
+All tests use synthetic temporary databases. Restore admission is read-only and tests compare database bytes before and after success and failure. Migration tests exercise real Alembic upgrades and empty-history downgrades independently of ORM create-all fixtures. Existing replay, application continuation, employer binding, saved-search and recurring workflow checks remain required.

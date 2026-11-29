@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ApplicationFieldBinding,
   LinkedInJobIdentityReview,
+  LinkedInJobPostingReview,
   PortalRunSnapshot,
   SupervisedPortalRunSnapshot,
   WorkflowControlAction,
@@ -334,6 +335,8 @@ describe("App", () => {
         binding.id,
         run.page_fingerprint,
         run.greenhouse_form?.review_fingerprint,
+        binding.application_id,
+        binding.control_key,
       ),
     );
     fireEvent.click(
@@ -348,6 +351,37 @@ describe("App", () => {
         form_review_fingerprint: run.greenhouse_form?.review_fingerprint,
       }),
     );
+    execute.mockRejectedValueOnce(
+      new Error("Outcome uncertain; capture current evidence."),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Review & upload document" }),
+    );
+    await screen.findByText(
+      /Capture the current step before another reviewed field/,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Review & populate exact field" }),
+    );
+    expect(executeField).toHaveBeenCalledTimes(1);
+    const capture = vi
+      .spyOn(window.jobApplyPro.workbench, "captureSupervisedPortal")
+      .mockResolvedValue(run);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Capture current step" }),
+    );
+    await waitFor(() => expect(capture).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(
+        screen.queryByText(
+          /Capture the current step before another reviewed field/,
+        ),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Review & populate exact field" }),
+    );
+    await waitFor(() => expect(executeField).toHaveBeenCalledTimes(2));
   });
 
   it("offers only backend-reviewed direct links and keeps exact review identifiers", async () => {
@@ -476,6 +510,61 @@ describe("App", () => {
     expect(screen.getByText(review.title)).toBeInTheDocument();
     expect(screen.getByText(/Job 456/)).toBeInTheDocument();
     expect(screen.getByText(/nothing imported or sent/i)).toBeInTheDocument();
+    const postingReview: LinkedInJobPostingReview = {
+      ...review,
+      policy_version: "linkedin-job-posting-v1",
+      employer: "Example Systems",
+      location: "Remote",
+      description: "Build reliable systems. <img src=invalid>",
+      description_hash: "c".repeat(64),
+      identity_review_fingerprint: "d".repeat(64),
+      notice:
+        "Read-only structured posting review. No job was imported and no LinkedIn action was performed.",
+    };
+    const posting = vi
+      .spyOn(api, "reviewLinkedInJobPosting")
+      .mockResolvedValue(postingReview);
+    fireEvent.click(screen.getByRole("button", { name: "Review job posting" }));
+    expect(await screen.findByText(postingReview.employer)).toBeInTheDocument();
+    expect(screen.getByText(postingReview.description)).toBeInTheDocument();
+    expect(posting).toHaveBeenCalledExactlyOnceWith(run.id);
+    const postingPanel = screen.getByRole("region", {
+      name: "Reviewed LinkedIn job posting",
+    });
+    expect(postingPanel.querySelector("img")).toBeNull();
+
+    posting.mockResolvedValueOnce({
+      ...postingReview,
+      browser_session_id: "another-session",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Review job posting" }));
+    expect(
+      await screen.findByText(
+        /LinkedIn job posting review did not match the selected captured page\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(postingReview.description),
+    ).not.toBeInTheDocument();
+    posting.mockResolvedValueOnce(postingReview);
+    fireEvent.click(screen.getByRole("button", { name: "Review job posting" }));
+    expect(
+      await screen.findByText(postingReview.description),
+    ).toBeInTheDocument();
+    posting.mockResolvedValueOnce({
+      ...postingReview,
+      source_url: "https://www.linkedin.com/jobs/view/999",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Review job posting" }));
+    expect(
+      await screen.findByText(
+        /LinkedIn job posting review did not match the selected captured page\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(postingReview.description),
+    ).not.toBeInTheDocument();
+    expect(posting).toHaveBeenCalledTimes(4);
   });
 
   it("maps only a Greenhouse reviewed custom control to a single-select binding", async () => {
@@ -798,10 +887,10 @@ describe("App", () => {
     render(<App />);
 
     expect(
-      screen.getByText("Reviewed LinkedIn Job Identity v0.82.0-alpha.1"),
+      screen.getByText("Saved-job launch and application review"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/captured LinkedIn job-detail page.*read-only review/i),
+      screen.getByText(/Live provider validation is still pending/i),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Guided application workspace" }),
@@ -810,7 +899,7 @@ describe("App", () => {
       screen.getByText(/backend state, allowed actions, review fingerprints/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/production application submission remains disabled/i),
+      screen.getByText(/final submission requires a separate native review/i),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/reference ATS vertical slice/i),

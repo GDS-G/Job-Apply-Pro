@@ -3,6 +3,9 @@ import { join, resolve } from "node:path";
 
 import { app, BrowserWindow, dialog, Notification, shell } from "electron";
 
+import { RuntimeCapabilityStore } from "./runtime-capabilities.js";
+import { registerRuntimeCapabilityIpc } from "./runtime-capability-ipc.js";
+
 import { BackendSupervisor } from "./backend-supervisor.js";
 import { loadOrCreateMasterKey } from "./secret-store.js";
 import {
@@ -141,7 +144,10 @@ app
       ));
     if (quitRequested) return;
     if (await recoverIfBlocked()) return;
+    const runtimeCapabilityStore = new RuntimeCapabilityStore(userDataPath);
+    const runtimeCapabilities = runtimeCapabilityStore.read().capabilities;
     backendSupervisor = new BackendSupervisor({
+      capabilities: runtimeCapabilities,
       projectRoot,
       dataRoot: userDataPath,
       baseUrl: process.env.JAP_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1",
@@ -156,6 +162,10 @@ app
               "job-apply-pro-backend.exe",
             ),
             browserEngine: "msedge" as const,
+            browserRuntimePath: join(
+              process.resourcesPath,
+              "playwright-browsers",
+            ),
           }
         : { browserEngine: "chromium" as const }),
       ...(process.env.JAP_PYTHON_PATH
@@ -237,6 +247,7 @@ app
       return;
     }
     registerWorkbenchIpc(backendSupervisor, updateManager, notificationManager);
+    registerRuntimeCapabilityIpc(runtimeCapabilityStore, runtimeCapabilities);
     backendSupervisor.onStatus((status) => {
       for (const window of BrowserWindow.getAllWindows()) {
         window.webContents.send("workbench:status", status);
@@ -247,7 +258,10 @@ app
       for (const window of BrowserWindow.getAllWindows()) {
         window.webContents.send("updates:status", status);
       }
-      void notificationManager?.refresh();
+      // Update status arrives during startup, before authenticated API readiness.
+      // Do not turn that expected startup interval into a workspace failure.
+      if (backendSupervisor?.status.state === "ready")
+        void notificationManager?.refresh();
     });
     notificationManager.onStatus((status) => {
       for (const window of BrowserWindow.getAllWindows()) {

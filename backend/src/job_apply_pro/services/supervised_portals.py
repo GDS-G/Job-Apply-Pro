@@ -11,6 +11,8 @@ from uuid import uuid4
 
 from pydantic import AnyHttpUrl
 
+from job_apply_pro.domain.application_routing import ApplicationRoute, FullApplicationAssessment
+from job_apply_pro.domain.board_adapters import SupervisedBoardAssessment
 from job_apply_pro.domain.browser import (
     BrowserAction,
     BrowserActionKind,
@@ -36,6 +38,7 @@ from job_apply_pro.domain.greenhouse_form import (
 from job_apply_pro.domain.knowledge import CandidateDocumentVersionRecord
 from job_apply_pro.domain.portals import (
     LinkedInJobIdentityReview,
+    LinkedInJobPostingReview,
     PortalAdapterDefinition,
     PortalCapability,
     PortalInterventionReason,
@@ -53,11 +56,18 @@ from job_apply_pro.domain.portals import (
     SupervisedPortalStepEvidence,
     SupervisedPortalSubmissionApproval,
 )
+from job_apply_pro.portals.application_routing import (
+    ApplicationRoutingError,
+    resolve_application_route,
+)
+from job_apply_pro.portals.board_adapters import SUPPORTED_BOARDS, BoardAdapter, BoardAdapterError
 from job_apply_pro.portals.catalog import (
     PortalCatalog,
     PortalCatalogError,
     confirmation_identifier,
 )
+from job_apply_pro.portals.native_observation import native_observation_match
+from job_apply_pro.services.full_application import FullApplicationService
 from job_apply_pro.services.greenhouse_form import (
     GreenhouseFormContractError,
     GreenhouseFormContractService,
@@ -77,6 +87,8 @@ class SupervisedPortalStateError(SupervisedPortalError):
 
 
 class SupervisedPortalRepositoryProtocol(Protocol):
+    def application_owned(self, workflow_id: str) -> bool: ...
+
     def save(self, run: SupervisedPortalRunSnapshot) -> SupervisedPortalRunSnapshot: ...
 
     def add_evidence(
@@ -127,6 +139,7 @@ _INTERVENTION_CAPABILITIES = {
 _SUBMIT_PATTERN = re.compile(r"\b(?:submit(?: application)?|send application|apply now)\b", re.I)
 _LINK_NAVIGATION_POLICY_VERSION = "reviewed-browser-link-navigation-v1"
 _LINKEDIN_JOB_IDENTITY_POLICY_VERSION = "linkedin-job-identity-v1"
+_LINKEDIN_JOB_POSTING_POLICY_VERSION = "linkedin-job-posting-v1"
 _LINKEDIN_JOB_PATH = re.compile(r"^/jobs/view/([1-9][0-9]{0,18})/?$")
 
 
@@ -154,7 +167,11 @@ def _origin(value: str) -> str:
     parsed = urlsplit(value)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise SupervisedPortalPolicyError("Portal origins must use HTTP or HTTPS")
-    if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+    if parsed.scheme == "http" and parsed.hostname not in {
+        "127.0.0.1",
+        "localhost",
+        "::1",
+    }:
         raise SupervisedPortalPolicyError("External supervised origins must use HTTPS")
     port = f":{parsed.port}" if parsed.port else ""
     return f"{parsed.scheme}://{parsed.hostname.casefold()}{port}"
@@ -192,6 +209,32 @@ class SupervisedPortalService:
                 "Use the reviewed Greenhouse application launch route"
             )
         return self._start(command)
+
+    def require_saved_board_launch(self, portal: PortalKind) -> None:
+        if portal not in SUPPORTED_BOARDS:
+            raise SupervisedPortalPolicyError("Saved board launch needs a supported board")
+        self._require_portal_policy(portal)
+
+    def start_reviewed_board(
+        self, command: SupervisedPortalRunCreate, review_fingerprint: str
+    ) -> SupervisedPortalRunSnapshot:
+        self.require_saved_board_launch(command.portal)
+        if command.allowed_origins or not re.fullmatch(r"[a-f0-9]{64}", review_fingerprint):
+            raise SupervisedPortalPolicyError("Exact reviewed board launch is required")
+        return self._start(command, launch_review_fingerprint=review_fingerprint)
+
+    def finish_reviewed_board_launch(
+        self, run_id: str, result: BrowserActionResult
+    ) -> SupervisedPortalRunSnapshot:
+        run = self._active(run_id)
+        self.require_saved_board_launch(run.portal)
+        if (
+            result.session_id != run.browser_session_id
+            or not result.verified
+            or result.action.verification.kind is not VerificationKind.APPLICATION_STARTED
+        ):
+            raise SupervisedPortalPolicyError("Exact verified application start is required")
+        return self._finish_link_navigation(run, result, action_kind=BrowserActionKind.CLICK)
 
     def start_reviewed_greenhouse(
         self, command: SupervisedPortalRunCreate, review_fingerprint: str
@@ -263,6 +306,80 @@ class SupervisedPortalService:
             raise LookupError(f"Supervised portal run {run.id} was not found")
         return self._with_runtime_observation(saved, observation)
 
+    def review_employer_source(self, run_id: str) -> dict[str, object]:
+        """Reuse the exact provider extractor rather than matching URL/title guesses."""
+        run = self.get(run_id)
+        if run.portal is PortalKind.LINKEDIN:
+            posting = self.review_linkedin_job_posting(run_id)
+        else:
+            reviewer = getattr(self, "review_board_assessment", None)
+            if reviewer is None:
+                raise SupervisedPortalPolicyError("This provider has no captured source reviewer")
+            reviewed = reviewer(run_id)
+            posting = reviewed.assessment.posting
+            if posting is None:
+                raise SupervisedPortalPolicyError("Capture one complete provider job posting first")
+        return {
+            "external_id": posting.external_id,
+            "title": posting.title,
+            "employer": posting.employer,
+            "location": posting.location,
+            "description": posting.description,
+            "source_url": str(posting.source_url),
+        }
+
+    def adopt_employer_target(
+        self, session: BrowserSessionSnapshot, *, admission_fingerprint: str
+    ) -> SupervisedPortalRunSnapshot:
+        """Capture an already admitted private target without granting any mutation."""
+        from job_apply_pro.portals.application_routing import portal_for_url
+
+        current = self._browser.get_session(session.id)
+        observation = current.observation
+        if (
+            current != session
+            or observation is None
+            or observation.private_context is None
+            or current.allowed_origins != [observation.origin]
+            or not re.fullmatch(r"[a-f0-9]{64}", admission_fingerprint)
+        ):
+            raise SupervisedPortalPolicyError(
+                "An exact admitted private target session is required"
+            )
+        for existing in self._repository.list_runs():
+            if existing.browser_session_id == session.id:
+                return self.get(existing.id)
+        portal = portal_for_url(observation.url)
+        self._require_portal_policy(portal)
+        match, state, disposition, reasons = self._classify(portal, observation)
+        self._browser.takeover(session.id)
+        now = datetime.now(UTC)
+        run = SupervisedPortalRunSnapshot(
+            id=str(uuid4()),
+            portal=portal,
+            workflow_id=session.workflow_id,
+            browser_session_id=session.id,
+            state=state,
+            current_url=observation.url,
+            allowed_origins=session.allowed_origins,
+            page_fingerprint=observation.page_fingerprint,
+            current_match=match,
+            disposition=disposition,
+            intervention_reasons=reasons,
+            evidence=[],
+            created_at=now,
+            updated_at=now,
+        )
+        self._repository.save(run)
+        self._record_evidence(
+            run,
+            before=admission_fingerprint,
+            after=observation.page_fingerprint,
+            action_kind=None,
+            verified=match is not None,
+        )
+        return self._with_runtime_observation(self.get(run.id), observation)
+
     def capture(self, run_id: str, command: SupervisedPortalCapture) -> SupervisedPortalRunSnapshot:
         run = self._active(run_id)
         if command.prior_page_fingerprint != run.page_fingerprint:
@@ -307,6 +424,62 @@ class SupervisedPortalService:
             verified=match is not None,
         )
         return self._with_runtime_observation(self.get(run_id), observation)
+
+    def review_board_assessment(self, run_id: str) -> SupervisedBoardAssessment:
+        """Read a fresh captured board page without action, resume or durable state change."""
+        run = self._active(run_id)
+        self._require_portal_policy(run.portal)
+        if run.portal not in SUPPORTED_BOARDS:
+            raise SupervisedPortalPolicyError("No board adapter is available for this portal")
+        if run.state is SupervisedPortalRunState.SUBMISSION_UNCERTAIN:
+            raise SupervisedPortalStateError("Reconcile the uncertain submission before replanning")
+
+        def require_bound_session(session: BrowserSessionSnapshot) -> None:
+            if (
+                session.id != run.browser_session_id
+                or session.workflow_id != run.workflow_id
+                or session.current_url != run.current_url
+                or set(session.allowed_origins) != set(run.allowed_origins)
+                or session.state is not BrowserSessionState.USER_TAKEOVER
+            ):
+                raise SupervisedPortalStateError(
+                    "Board assessment requires the exact captured user-takeover session"
+                )
+
+        require_bound_session(self._browser.get_session(run.browser_session_id))
+        fresh = self._browser.observe(run.browser_session_id)
+        require_bound_session(fresh)
+        observation = fresh.observation
+        if observation is None:
+            raise SupervisedPortalStateError("Browser session did not produce an observation")
+        self._require_allowed_observation(run.allowed_origins, observation.origin)
+        if (
+            observation.page_fingerprint != run.page_fingerprint
+            or observation.url != run.current_url
+        ):
+            raise SupervisedPortalStateError(
+                "Board page changed; capture the current page before reviewing it"
+            )
+        try:
+            assessment = BoardAdapter(run.portal).assess(observation)
+        except BoardAdapterError as error:
+            raise SupervisedPortalPolicyError(str(error)) from error
+        payload = {
+            "run_id": run.id,
+            "browser_session_id": run.browser_session_id,
+            "workflow_id": run.workflow_id,
+            "captured_at": observation.observed_at.isoformat(),
+            "assessment": assessment.model_dump(mode="json"),
+        }
+        return SupervisedBoardAssessment(
+            run_id=run.id,
+            browser_session_id=run.browser_session_id,
+            assessment=assessment,
+            captured_at=observation.observed_at,
+            review_fingerprint=hashlib.sha256(
+                json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest(),
+        )
 
     def review_linkedin_job_identity(self, run_id: str) -> LinkedInJobIdentityReview:
         """Review one exact current LinkedIn job identity without importing or mutating."""
@@ -386,6 +559,148 @@ class SupervisedPortalService:
         return LinkedInJobIdentityReview.model_validate(
             {**payload, "review_fingerprint": review_fingerprint}
         )
+
+    def review_linkedin_job_posting(self, run_id: str) -> LinkedInJobPostingReview:
+        """Review one exact structured LinkedIn posting without importing or mutating."""
+
+        identity = self.review_linkedin_job_identity(run_id)
+        run = self._active(run_id)
+        match = run.current_match
+        if (
+            run.page_fingerprint != identity.page_fingerprint
+            or run.current_url != str(identity.source_url)
+            or run.browser_session_id != identity.browser_session_id
+            or match is None
+            or match.portal is not PortalKind.LINKEDIN
+            or match.capability is not PortalCapability.JOB_EXTRACTION
+            or match.page_type != "JOB_DETAIL"
+            or match.page_fingerprint != identity.page_fingerprint
+        ):
+            raise SupervisedPortalStateError(
+                "LinkedIn capture changed during identity review; capture the current page again"
+            )
+        session = self._browser.get_session(run.browser_session_id)
+        if session.state is not BrowserSessionState.USER_TAKEOVER:
+            raise SupervisedPortalStateError(
+                "LinkedIn posting review requires a captured user-takeover session"
+            )
+        observation = self._browser.observe(run.browser_session_id).observation
+        if observation is None:
+            raise SupervisedPortalStateError("Browser session did not produce an observation")
+        self._require_allowed_observation(run.allowed_origins, observation.origin)
+        if observation.page_fingerprint != identity.page_fingerprint or observation.url != str(
+            identity.source_url
+        ):
+            raise SupervisedPortalStateError(
+                "LinkedIn page changed; capture and review the current page again"
+            )
+        if (
+            not observation.structured_job_postings_complete
+            or len(observation.structured_job_postings) != 1
+        ):
+            raise SupervisedPortalPolicyError(
+                "LinkedIn posting review requires exactly one bounded JobPosting record"
+            )
+        posting = observation.structured_job_postings[0]
+        if posting.source_url is None and posting.identifier is None:
+            raise SupervisedPortalPolicyError(
+                "LinkedIn structured posting requires an explicit URL or job identifier"
+            )
+        if posting.title != identity.title:
+            raise SupervisedPortalPolicyError(
+                "LinkedIn structured title does not match the visible reviewed title"
+            )
+        if posting.source_url is not None and posting.source_url != str(identity.source_url):
+            raise SupervisedPortalPolicyError(
+                "LinkedIn structured URL does not match the canonical reviewed URL"
+            )
+        if posting.identifier is not None and posting.identifier != identity.external_id:
+            raise SupervisedPortalPolicyError(
+                "LinkedIn structured identifier does not match the reviewed job identifier"
+            )
+        description_hash = hashlib.sha256(posting.description.encode()).hexdigest()
+        payload = {
+            "policy_version": _LINKEDIN_JOB_POSTING_POLICY_VERSION,
+            "run_id": identity.run_id,
+            "browser_session_id": identity.browser_session_id,
+            "source_url": str(identity.source_url),
+            "external_id": identity.external_id,
+            "title": identity.title,
+            "employer": posting.employer,
+            "location": posting.location,
+            "description": posting.description,
+            "description_hash": description_hash,
+            "identity_review_fingerprint": identity.review_fingerprint,
+            "page_fingerprint": observation.page_fingerprint,
+            "captured_at": observation.observed_at.isoformat(),
+        }
+        review_fingerprint = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        return LinkedInJobPostingReview.model_validate(
+            {**payload, "review_fingerprint": review_fingerprint}
+        )
+
+    def _review_application_observation(
+        self, run_id: str, review: SupervisedPortalLinkNavigationReview
+    ) -> tuple[SupervisedPortalRunSnapshot, BrowserObservation]:
+        """Re-observe for planning only; never resume, navigate or expand a session boundary."""
+        run = self._active(run_id)
+        self._require_portal_policy(run.portal)
+        if run.state is SupervisedPortalRunState.SUBMISSION_UNCERTAIN:
+            raise SupervisedPortalStateError("Reconcile the uncertain submission before replanning")
+        session = self._browser.get_session(run.browser_session_id)
+        if session.state is not BrowserSessionState.USER_TAKEOVER:
+            raise SupervisedPortalStateError(
+                "Application planning requires a captured takeover session"
+            )
+        observation = self._browser.observe(run.browser_session_id).observation
+        if observation is None:
+            raise SupervisedPortalStateError("Browser session did not produce an observation")
+        self._require_allowed_observation(run.allowed_origins, observation.origin)
+        if (
+            observation.page_fingerprint != run.page_fingerprint
+            or observation.page_fingerprint != review.expected_page_fingerprint
+            or observation.url != run.current_url
+        ):
+            raise SupervisedPortalStateError(
+                "Application page changed; capture and review it again"
+            )
+        return run, observation
+
+    def preview_application_route(
+        self, run_id: str, control_key: str, review: SupervisedPortalLinkNavigationReview
+    ) -> ApplicationRoute:
+        run, observation = self._review_application_observation(run_id, review)
+        match = run.current_match
+        if (
+            observation.page_type == "UNKNOWN"
+            and match is not None
+            and match.portal is run.portal
+            and match.page_fingerprint == observation.page_fingerprint
+            and match.capability
+            in {PortalCapability.JOB_EXTRACTION, PortalCapability.APPLICATION_LAUNCH}
+            and match.page_type in {"JOB_DETAIL", "APPLICATION_LAUNCH"}
+        ):
+            # Provider-derived metadata is separate from a site's optional data-page-type tag.
+            observation = observation.model_copy(update={"page_type": match.page_type})
+        try:
+            return resolve_application_route(
+                run.portal, observation, control_key, approved_origins=run.allowed_origins
+            )
+        except ApplicationRoutingError as error:
+            raise SupervisedPortalPolicyError(str(error)) from error
+
+    def review_full_application_form(
+        self, run_id: str, review: SupervisedPortalLinkNavigationReview
+    ) -> FullApplicationAssessment:
+        run, observation = self._review_application_observation(run_id, review)
+        try:
+            return FullApplicationService().assess(
+                run.portal, observation, approved_origins=run.allowed_origins
+            )
+        except (ApplicationRoutingError, GreenhouseFormContractError) as error:
+            raise SupervisedPortalPolicyError(str(error)) from error
 
     def preview_reviewed_link_navigation(
         self,
@@ -547,6 +862,10 @@ class SupervisedPortalService:
         self, run_id: str, approval: SupervisedPortalSubmissionApproval
     ) -> SupervisedPortalRunSnapshot:
         run = self._active(run_id)
+        if self._repository.application_owned(run.workflow_id):
+            raise SupervisedPortalPolicyError(
+                "Saved applications require the separate exact final-submission review"
+            )
         self._require_portal_policy(run.portal)
         if not self._submission_enabled:
             raise SupervisedPortalPolicyError(
@@ -866,7 +1185,11 @@ class SupervisedPortalService:
         )
 
     def _finish_link_navigation(
-        self, run: SupervisedPortalRunSnapshot, result: BrowserActionResult
+        self,
+        run: SupervisedPortalRunSnapshot,
+        result: BrowserActionResult,
+        *,
+        action_kind: BrowserActionKind = BrowserActionKind.NAVIGATE,
     ) -> SupervisedPortalRunSnapshot:
         after = result.observation
         allowed = True
@@ -896,7 +1219,7 @@ class SupervisedPortalService:
             updated,
             before=run.page_fingerprint,
             after=after.page_fingerprint,
-            action_kind=BrowserActionKind.NAVIGATE,
+            action_kind=action_kind,
             verified=verified,
         )
         self._takeover_if_active(run.browser_session_id)
@@ -1034,13 +1357,15 @@ class SupervisedPortalService:
             ]
             page_type = observation.page_type if observation.page_type != "UNKNOWN" else None
             try:
-                match = self._catalog.identify(
-                    url=observation.url,
-                    page_type=page_type,
-                    visible_text=observation.visible_text,
-                    control_labels=labels,
-                    page_fingerprint=observation.page_fingerprint,
-                )
+                match = native_observation_match(portal, observation)
+                if match is None:
+                    match = self._catalog.identify(
+                        url=observation.url,
+                        page_type=page_type,
+                        visible_text=observation.visible_text,
+                        control_labels=labels,
+                        page_fingerprint=observation.page_fingerprint,
+                    )
             except PortalCatalogError:
                 if page_type is None:
                     raise
@@ -1067,6 +1392,18 @@ class SupervisedPortalService:
                 SupervisedPortalRunState.INTERVENTION_REQUIRED,
                 SupervisedPortalDisposition.MANUAL_INTERVENTION_REQUIRED,
                 [intervention],
+            )
+        if match.requires_user_intervention and match.capability is not PortalCapability.SUBMISSION:
+            reason = (
+                PortalInterventionReason.LEGAL_ATTESTATION
+                if any(control.legal_attestation for control in observation.controls)
+                else PortalInterventionReason.SITE_CHANGED
+            )
+            return (
+                match,
+                SupervisedPortalRunState.INTERVENTION_REQUIRED,
+                SupervisedPortalDisposition.MANUAL_INTERVENTION_REQUIRED,
+                [reason],
             )
         if match.capability is PortalCapability.SUBMISSION:
             return (

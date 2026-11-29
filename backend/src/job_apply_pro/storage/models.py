@@ -3,6 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
@@ -16,6 +17,76 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from job_apply_pro.storage.database import Base
+from job_apply_pro.storage.final_submission_models import (
+    FinalSubmissionReceiptRow as FinalSubmissionReceiptRow,
+)
+from job_apply_pro.storage.recurring_preparation_models import (
+    RecurringPreparationRow as RecurringPreparationRow,
+)
+from job_apply_pro.storage.recurring_search_models import (
+    RecurringSearchGrantRow as RecurringSearchGrantRow,
+)
+from job_apply_pro.storage.recurring_search_models import (
+    RecurringSearchOccurrenceRow as RecurringSearchOccurrenceRow,
+)
+from job_apply_pro.storage.scheduled_application_models import (
+    ScheduledApplicationGrantRow as ScheduledApplicationGrantRow,
+)
+
+
+class RecurringWorkflowScheduleRow(Base):
+    __tablename__ = "recurring_workflow_schedules"
+    __table_args__ = (CheckConstraint("revision >= 1", name="ck_recurring_schedule_revision"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    policy_json: Mapped[dict[str, object]] = mapped_column(JSON)
+
+
+class RecurringWorkflowBudgetRow(Base):
+    __tablename__ = "recurring_workflow_budgets"
+    __table_args__ = (
+        CheckConstraint("revision >= 1", name="ck_recurring_budget_revision"),
+        CheckConstraint("daily_cap >= 0 AND daily_cap <= 100", name="ck_recurring_budget_cap"),
+    )
+
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    daily_cap: Mapped[int] = mapped_column(Integer)
+
+
+class RecurringWorkflowOccurrenceRow(Base):
+    __tablename__ = "recurring_workflow_occurrences"
+    __table_args__ = (
+        UniqueConstraint("schedule_id", "profile_id", "local_date", name="uq_recurring_day"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    schedule_id: Mapped[str] = mapped_column(ForeignKey("recurring_workflow_schedules.id"))
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"), index=True)
+    local_date: Mapped[date] = mapped_column(Date)
+    schedule_revision: Mapped[int] = mapped_column(Integer)
+    owner_token: Mapped[str] = mapped_column(String(36))
+    occurrence_json: Mapped[dict[str, object]] = mapped_column(JSON)
+    summary_json: Mapped[dict[str, object] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+
+
+class RecurringWorkflowReservationRow(Base):
+    __tablename__ = "recurring_workflow_reservations"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "canonical_identity", name="uq_recurring_profile_job"),
+        Index("ix_recurring_reservations_budget", "profile_id", "budget_day"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    occurrence_id: Mapped[str] = mapped_column(ForeignKey("recurring_workflow_occurrences.id"))
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"))
+    canonical_identity: Mapped[str] = mapped_column(String(64))
+    budget_day: Mapped[date] = mapped_column(Date)
+    reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class WorkflowEventRow(Base):
@@ -954,3 +1025,168 @@ class ErrorRecordRow(Base):
     sanitized_context_json: Mapped[dict[str, object]] = mapped_column(JSON)
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ScheduledStepGrantRow(Base):
+    __tablename__ = "scheduled_step_grants"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"))
+    schedule_id: Mapped[str] = mapped_column(ForeignKey("recurring_workflow_schedules.id"))
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    revoked: Mapped[bool] = mapped_column(Boolean)
+    grant_json: Mapped[dict[str, object]] = mapped_column(JSON)
+
+
+class ScheduledStepAttemptRow(Base):
+    __tablename__ = "scheduled_step_attempts"
+    grant_id: Mapped[str] = mapped_column(ForeignKey("scheduled_step_grants.id"), primary_key=True)
+    occurrence_id: Mapped[str] = mapped_column(ForeignKey("recurring_workflow_occurrences.id"))
+    owner_token: Mapped[str] = mapped_column(String(36))
+    report_json: Mapped[dict[str, object]] = mapped_column(JSON)
+
+
+class EmployerHandoffAdmissionRow(Base):
+    __tablename__ = "employer_handoff_admissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    source_run_id: Mapped[str] = mapped_column(ForeignKey("supervised_portal_runs.id"))
+    source_session_id: Mapped[str] = mapped_column(ForeignKey("browser_sessions.id"))
+    target_session_id: Mapped[str | None] = mapped_column(
+        ForeignKey("browser_sessions.id"), nullable=True
+    )
+    state: Mapped[str] = mapped_column(String(30))
+    review_fingerprint: Mapped[str] = mapped_column(String(64))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class EmployerTargetSessionRow(Base):
+    __tablename__ = "employer_target_sessions"
+
+    session_id: Mapped[str] = mapped_column(ForeignKey("browser_sessions.id"), primary_key=True)
+    admission_id: Mapped[str] = mapped_column(
+        ForeignKey("employer_handoff_admissions.id"), unique=True
+    )
+    private_navigation: Mapped[bool] = mapped_column(Boolean)
+    requires_destination_binding: Mapped[bool] = mapped_column(Boolean)
+    recovery_policy: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class EmployerDestinationBindingRow(Base):
+    __tablename__ = "employer_destination_bindings"
+    __table_args__ = (CheckConstraint("revision >= 1", name="ck_employer_binding_revision"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"), index=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("supervised_portal_runs.id"))
+    browser_session_id: Mapped[str] = mapped_column(ForeignKey("browser_sessions.id"), unique=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30))
+    review_fingerprint: Mapped[str] = mapped_column(String(64))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class EmployerDestinationBindingRevisionRow(Base):
+    __tablename__ = "employer_destination_binding_revisions"
+    __table_args__ = (
+        CheckConstraint("revision >= 1", name="ck_employer_binding_history_revision"),
+        UniqueConstraint("binding_id", "revision", name="uq_employer_binding_revision"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    binding_id: Mapped[str] = mapped_column(ForeignKey("employer_destination_bindings.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ProviderAccountBindingRow(Base):
+    __tablename__ = "provider_account_bindings"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    binding_json: Mapped[dict[str, object]] = mapped_column(JSON)
+
+
+class CandidateSearchPolicyRow(Base):
+    __tablename__ = "candidate_search_policies"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"), index=True)
+    account_binding_id: Mapped[str] = mapped_column(ForeignKey("provider_account_bindings.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    policy_json: Mapped[dict[str, object]] = mapped_column(JSON)
+
+
+class ApplicationAuthorizationRow(Base):
+    __tablename__ = "application_authorizations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"))
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("supervised_portal_runs.id"))
+    browser_session_id: Mapped[str] = mapped_column(ForeignKey("browser_sessions.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30))
+    review_fingerprint: Mapped[str] = mapped_column(String(64))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ApplicationAuthorizationRevisionRow(Base):
+    __tablename__ = "application_authorization_revisions"
+    __table_args__ = (
+        UniqueConstraint("authorization_id", "revision", name="uq_application_authority_revision"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    authorization_id: Mapped[str] = mapped_column(ForeignKey("application_authorizations.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ApplicationAuthorizationStepRow(Base):
+    __tablename__ = "application_authorization_steps"
+    __table_args__ = (
+        UniqueConstraint(
+            "authorization_id", "operation_key", name="uq_application_authority_operation"
+        ),
+        UniqueConstraint(
+            "authorization_id", "sequence", name="uq_application_authority_step_sequence"
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    authorization_id: Mapped[str] = mapped_column(ForeignKey("application_authorizations.id"))
+    application_id: Mapped[str] = mapped_column(ForeignKey("applications.id"))
+    authorization_revision: Mapped[int] = mapped_column(Integer)
+    sequence: Mapped[int] = mapped_column(Integer)
+    operation_key: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(30))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CandidateSearchExecutionRow(Base):
+    __tablename__ = "candidate_search_executions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("candidate_profiles.id"), index=True)
+    policy_id: Mapped[str] = mapped_column(ForeignKey("candidate_search_policies.id"))
+    policy_revision: Mapped[int] = mapped_column(Integer)
+    workflow_id: Mapped[str] = mapped_column(String(100), unique=True)
+    browser_session_id: Mapped[str] = mapped_column(String(36), unique=True)
+    state: Mapped[str] = mapped_column(String(30))
+    revision: Mapped[int] = mapped_column(Integer)
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

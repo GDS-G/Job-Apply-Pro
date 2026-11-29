@@ -15,6 +15,8 @@ import type {
   SupervisedPortalRunSnapshot,
 } from "@job-apply-pro/contracts";
 import { JobReadinessPanel } from "./JobReadinessPanel";
+import { boardFixture, boards } from "../../test-fixtures/board-import";
+import { savedSource } from "../../test-fixtures/linkedin-import";
 
 const digest = "a".repeat(64);
 const spanId = "b".repeat(64);
@@ -668,4 +670,96 @@ describe("Reviewed job readiness panel", () => {
       screen.getByRole("button", { name: "Load saved job evidence" }),
     ).toBeDisabled();
   });
+});
+
+describe("saved source provider admission", () => {
+  const api = window.jobApplyPro.workbench;
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+  function renderSource(source: JobReadinessSnapshot["source"]) {
+    vi.spyOn(api, "getJobReadiness").mockResolvedValue({
+      ...withReady,
+      source,
+    });
+    const preview = vi.spyOn(api, "previewGreenhouseApplicationLaunch");
+    const start = vi.spyOn(api, "startGreenhouseApplicationLaunch");
+    render(
+      <JobReadinessPanel
+        backendReady={true}
+        applicationId="app-1"
+        profileId="profile-1"
+        onChanged={async () => {}}
+        onPortalStarted={() => {}}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Load saved job evidence" }),
+    );
+    return { preview, start };
+  }
+  it("shows exact LinkedIn source and manual handoff with zero Greenhouse launch actions", async () => {
+    const { preview, start } = renderSource(savedSource);
+    expect(
+      await screen.findByRole("heading", {
+        name: "Open and review an employer application",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(`Saved LinkedIn source: ${savedSource.source_url}`),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Review Greenhouse launch" }),
+    ).not.toBeInTheDocument();
+    expect(preview).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
+  it.each(boards.filter((board) => board !== "LINKEDIN"))(
+    "shows %s saved evidence without Greenhouse launch",
+    async (portal) => {
+      const fixture = boardFixture(portal);
+      const { preview, start } = renderSource(fixture.source);
+      expect(
+        await screen.findByRole("heading", {
+          name: "Open and review an employer application",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          (value) =>
+            value.startsWith("Saved ") &&
+            value.endsWith(fixture.source.source_url),
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Review Greenhouse launch" }),
+      ).not.toBeInTheDocument();
+      expect(preview).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    { ...savedSource, source_kind: "unexpected-provider" },
+    { ...savedSource, capture: null },
+    { ...savedSource, capture: {} },
+  ])(
+    "refuses malformed/unknown saved source before displaying readiness",
+    async (source) => {
+      const { preview, start } = renderSource(
+        source as unknown as JobReadinessSnapshot["source"],
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        /could not be confirmed/,
+      );
+      expect(
+        screen.queryByText(/ready for manual handoff/),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Review Greenhouse launch" }),
+      ).not.toBeInTheDocument();
+      expect(preview).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    },
+  );
 });

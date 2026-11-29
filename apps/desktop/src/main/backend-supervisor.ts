@@ -10,6 +10,12 @@ import {
   RestoreAdmissionError,
 } from "./restore-admission.js";
 
+import type { RuntimeCapabilities } from "@job-apply-pro/contracts";
+import {
+  capabilityEnvironment,
+  validateCapabilities,
+} from "./runtime-capabilities.js";
+
 type StatusListener = (status: BackendRuntimeStatus) => void;
 type ChildKind = "migration" | "serve" | "restore";
 type ExitResult = { code: number | null; signal: NodeJS.Signals | null };
@@ -50,10 +56,13 @@ export interface BackendSupervisorOptions {
   databaseUrl: string;
   backendExecutable?: string;
   browserEngine?: "chromium" | "chrome" | "msedge";
+  browserRuntimePath?: string;
   pythonPath?: string;
+  capabilities?: RuntimeCapabilities;
 }
 
 export class BackendSupervisor {
+  private readonly capabilityEnv: NodeJS.ProcessEnv;
   private owned = new Set<OwnedChild>();
   private serving: OwnedChild | null = null;
   private generation = 0;
@@ -75,6 +84,9 @@ export class BackendSupervisor {
   readonly client: BackendClient;
 
   constructor(private readonly options: BackendSupervisorOptions) {
+    this.capabilityEnv = options.capabilities
+      ? capabilityEnvironment(validateCapabilities(options.capabilities))
+      : {};
     this.client = new BackendClient(options.baseUrl, options.apiToken);
   }
 
@@ -596,6 +608,10 @@ export class BackendSupervisor {
   private runtimeEnvironment(): NodeJS.ProcessEnv {
     return {
       ...process.env,
+      ...this.capabilityEnv,
+      ...(this.options.browserRuntimePath
+        ? { PLAYWRIGHT_BROWSERS_PATH: this.options.browserRuntimePath }
+        : {}),
       JAP_API_TOKEN: this.options.apiToken,
       JAP_MASTER_KEY: this.options.masterKey,
       JAP_DATABASE_URL: this.options.databaseUrl,

@@ -11,6 +11,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from job_apply_pro import __version__
+from job_apply_pro.api.recurring_search_runtime import (
+    RecurringSearchWorker,
+    run_recurring_search_worker,
+)
 from job_apply_pro.api.router import api_router
 from job_apply_pro.api.routes.ai import get_media_cleanup_service
 from job_apply_pro.api.routes.browser import (
@@ -18,9 +22,14 @@ from job_apply_pro.api.routes.browser import (
     shutdown_browser_worker,
 )
 from job_apply_pro.api.routes.core import get_cipher
+from job_apply_pro.api.scheduled_application_runtime import create_scheduled_application_worker
+from job_apply_pro.api.scheduled_step_runtime import create_scheduled_worker, polling_control
 from job_apply_pro.config import get_settings
 from job_apply_pro.restore_admission import assert_runtime_admission, runtime_access
 from job_apply_pro.services.media_cleanup import run_media_cleanup_worker
+from job_apply_pro.services.provider_setup import invalidate_provider_setup_reviews
+from job_apply_pro.services.scheduled_application_worker import run_scheduled_application_worker
+from job_apply_pro.services.scheduled_step_worker import run_scheduled_step_worker
 from job_apply_pro.storage.database import SessionFactory
 from job_apply_pro.storage.models import ErrorRecordRow
 
@@ -63,10 +72,29 @@ def create_app() -> FastAPI:
             cleanup_task = asyncio.create_task(
                 run_media_cleanup_worker(lambda: get_media_cleanup_service(get_cipher()), stop)
             )
+            polling_control.stop()
+            scheduled_task = asyncio.create_task(
+                run_scheduled_step_worker(create_scheduled_worker(), stop)
+            )
+            application_worker = create_scheduled_application_worker()
+            scheduled_application_task = asyncio.create_task(
+                run_scheduled_application_worker(application_worker, stop)
+            )
+            search_worker = RecurringSearchWorker()
+            recurring_search_task = asyncio.create_task(
+                run_recurring_search_worker(search_worker, stop)
+            )
             try:
                 yield
             finally:
+                polling_control.stop()
+                application_worker.stop()
+                search_worker.stop()
+                invalidate_provider_setup_reviews()
                 stop.set()
+                await recurring_search_task
+                await scheduled_application_task
+                await scheduled_task
                 await cleanup_task
                 shutdown_browser_worker()
 

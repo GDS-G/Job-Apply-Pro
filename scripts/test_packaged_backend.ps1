@@ -757,7 +757,7 @@ try {
     catch {
         if ($null -eq $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 409) { throw }
         $readinessError = $_.ErrorDetails.Message | ConvertFrom-Json
-        if ($readinessError.detail -ne "Only saved public Greenhouse jobs before portal execution support this local review") { throw "Packaged readiness admission returned an unexpected error" }
+        if ($readinessError.detail -ne "Only saved reviewed jobs before portal execution support this local review") { throw "Packaged readiness admission returned an unexpected error" }
     }
     $backupBody = @{
         label = "Packaged restore smoke"

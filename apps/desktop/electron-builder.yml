@@ -13,6 +13,11 @@ extraResources:
     to: backend
     filter:
       - "**/*"
+  - from: browser-dist
+    to: playwright-browsers
+    filter:
+      - "**/*"
+      - "!.links/**/*"
 win:
   icon: build/icon.ico
   target:

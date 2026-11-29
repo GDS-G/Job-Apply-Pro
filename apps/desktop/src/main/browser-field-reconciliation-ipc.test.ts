@@ -11,6 +11,7 @@ import type {
   BrowserUploadReconciliationPreview,
   BrowserUploadReconciliationResult,
   LinkedInJobIdentityReview,
+  LinkedInJobPostingReview,
   BrowserProfileCleanupPreview,
   BrowserProfileCleanupResult,
   BrowserProfileRetirementPreview,
@@ -472,6 +473,36 @@ describe("browser field reconciliation backend client", () => {
     });
   });
 
+  it("reads the structured LinkedIn posting without a request body", async () => {
+    const posting: LinkedInJobPostingReview = {
+      ...linkedInJobIdentity,
+      policy_version: "linkedin-job-posting-v1",
+      employer: "Example Systems",
+      location: "Remote",
+      description: "Build reliable systems.",
+      description_hash: "c".repeat(64),
+      identity_review_fingerprint: linkedInJobIdentity.review_fingerprint,
+      notice:
+        "Read-only structured posting review. No job was imported and no LinkedIn action was performed.",
+    };
+    fetchMock.mockResolvedValue(Response.json(posting));
+
+    await expect(client.reviewLinkedInJobPosting(runId)).resolves.toEqual(
+      posting,
+    );
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      `http://127.0.0.1:8765/portals/supervised/runs/${runId}/linkedin/job-posting`,
+      {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Job-Apply-Pro-Token": "test-api-token",
+        },
+        signal: expect.any(AbortSignal),
+      },
+    );
+  });
+
   it("reads the exact LinkedIn job identity without a request body", async () => {
     fetchMock.mockResolvedValue(Response.json(linkedInJobIdentity));
 
@@ -526,6 +557,8 @@ describe("browser field reconciliation IPC boundary", () => {
       vi.fn<BackendClient["approveSupervisedPortalLinkNavigation"]>(),
     reviewLinkedInJobIdentity:
       vi.fn<BackendClient["reviewLinkedInJobIdentity"]>(),
+    reviewLinkedInJobPosting:
+      vi.fn<BackendClient["reviewLinkedInJobPosting"]>(),
   };
   const supervisor = { client } as unknown as BackendSupervisor;
   const updates = {} as UpdateManager;
@@ -622,6 +655,21 @@ describe("browser field reconciliation IPC boundary", () => {
     );
 
     expect(client.reviewLinkedInJobIdentity).not.toHaveBeenCalled();
+  });
+
+  it("validates the structured posting run identifier before backend access", async () => {
+    const handler = handlers.get("portals:review-linkedin-job-posting");
+    if (!handler) throw new Error("LinkedIn posting IPC was not registered");
+    const invokePosting = async (value: unknown) =>
+      handler({ sender } as IpcMainInvokeEvent, value);
+    await expect(invokePosting("not-a-run")).rejects.toThrow(
+      "Supervised portal run id must be a UUID.",
+    );
+    expect(client.reviewLinkedInJobPosting).not.toHaveBeenCalled();
+    await invokePosting(runId);
+    expect(client.reviewLinkedInJobPosting).toHaveBeenCalledExactlyOnceWith(
+      runId,
+    );
   });
 
   it("passes only the validated LinkedIn run identifier", async () => {

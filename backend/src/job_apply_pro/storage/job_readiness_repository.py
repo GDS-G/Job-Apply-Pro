@@ -5,12 +5,20 @@ from contextlib import contextmanager
 from datetime import datetime
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from job_apply_pro.domain.applications import Application
-from job_apply_pro.domain.job_discovery import GreenhouseJobReview
+from job_apply_pro.domain.board_discovery import BOARD_REVIEWED_SOURCES, BoardSavedJobReview
+from job_apply_pro.domain.job_discovery import (
+    LINKEDIN_SOURCE,
+    SOURCE,
+    GreenhouseJobReview,
+    LinkedInSavedJobReview,
+    ReviewedJobSource,
+)
 from job_apply_pro.domain.job_readiness import (
     JobReadinessError,
     QualificationReview,
@@ -36,6 +44,7 @@ from job_apply_pro.storage.models import (
     EvidenceSourceRow,
     JobDiscoverySnapshotRow,
     JobReadinessReviewRow,
+    JobRow,
     WorkflowEventRow,
 )
 from job_apply_pro.storage.repositories import ApplicationRepository, JobRepository
@@ -63,12 +72,29 @@ class JobReadinessRepository:
             raise JobReadinessError("Saved job is unavailable")
         return application, job
 
-    def source(self, job_id: str) -> GreenhouseJobReview | None:
+    def source(self, job_id: str) -> ReviewedJobSource | None:
         row = self._session.get(JobDiscoverySnapshotRow, job_id)
-        if row is None:
+        job = self._session.get(JobRow, job_id)
+        if row is None or job is None:
             return None
-        review = GreenhouseJobReview.model_validate(row.review_json)
-        if row.review_fingerprint != review.review_fingerprint:
+        try:
+            review: ReviewedJobSource
+            if job.source == SOURCE:
+                review = GreenhouseJobReview.model_validate(row.review_json)
+                expected = review.review_fingerprint
+            elif job.source == LINKEDIN_SOURCE:
+                review = LinkedInSavedJobReview.model_validate(row.review_json)
+                expected = review.content_fingerprint
+            elif job.source in BOARD_REVIEWED_SOURCES:
+                review = BoardSavedJobReview.model_validate(row.review_json)
+                if review.source_kind != job.source:
+                    raise ValueError("Saved board discriminator is inconsistent")
+                expected = review.content_fingerprint
+            else:
+                return None
+        except (ValidationError, ValueError):
+            raise JobReadinessError("Saved source is invalid; readiness is blocked") from None
+        if row.review_fingerprint != expected:
             raise JobReadinessError("Saved source identity is inconsistent; readiness is blocked")
         return review
 
@@ -133,7 +159,8 @@ class JobReadinessRepository:
 
     def _read(self, row: JobReadinessReviewRow) -> ReviewRecord:
         payload = self._cipher.decrypt_json(
-            row.encrypted_payload, context=f"job-readiness:{row.application_id}:{row.id}"
+            row.encrypted_payload,
+            context=f"job-readiness:{row.application_id}:{row.id}",
         )
         record: ReviewRecord
         if row.kind == "REQUIREMENTS":

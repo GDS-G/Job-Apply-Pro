@@ -1,3 +1,17 @@
+import { registerRecurringPreparationIpc } from "./recurring-preparation-ipc.js";
+import { registerProviderSetupIpc } from "./provider-setup-ipc.js";
+import { registerRecurringSearchIpc } from "./recurring-search-ipc.js";
+import { registerFinalSubmissionIpc } from "./final-submission-ipc.js";
+import { registerScheduledApplicationIpc } from "./scheduled-application-ipc.js";
+import { registerSavedBoardLaunchIpc } from "./board-application-ipc.js";
+import { registerEmployerNativeStepIpc } from "./employer-native-step-ipc.js";
+import { registerApplicationAuthorityIpc } from "./application-authority-ipc.js";
+import { registerEmployerHandoffIpc } from "./employer-handoff-ipc.js";
+import { registerScheduledStepIpc } from "./scheduled-step-ipc.js";
+import { registerFullApplicationFieldIpc } from "./full-application-field-ipc.js";
+import { registerSearchExecutionIpc } from "./search-execution-ipc.js";
+import { registerSearchConfigurationIpc } from "./search-configuration-ipc.js";
+import { registerRecurringConfigurationIpc } from "./recurring-configuration-ipc.js";
 import { writeFile } from "node:fs/promises";
 import { arch, platform, release } from "node:os";
 
@@ -26,7 +40,11 @@ import type {
 
 import type { BackendSupervisor } from "./backend-supervisor.js";
 import { registerCalendarEventIpc } from "./calendar-event-ipc.js";
+import { registerCandidateProfilesIpc } from "./candidate-profiles-ipc.js";
 import { registerGreenhouseDiscoveryIpc } from "./greenhouse-discovery-ipc.js";
+import { registerApplicationPlanningIpc } from "./application-planning-ipc.js";
+import { registerBoardImportIpc } from "./board-import-ipc.js";
+import { registerLinkedInImportIpc } from "./linkedin-import-ipc.js";
 import { registerGreenhouseApplicationIpc } from "./greenhouse-application-ipc.js";
 import { registerJobReadinessIpc } from "./job-readiness-ipc.js";
 import { registerMailDraftIpc } from "./mail-draft-ipc.js";
@@ -737,8 +755,25 @@ export function registerWorkbenchIpc(
   updates: UpdateManager,
   notifications: DesktopNotificationManager,
 ): void {
+  registerCandidateProfilesIpc(supervisor.client);
+  registerRecurringConfigurationIpc(supervisor.client);
+  registerSearchConfigurationIpc(supervisor.client);
+  registerSearchExecutionIpc(supervisor.client);
+  registerRecurringPreparationIpc(supervisor.client);
+  registerRecurringSearchIpc(supervisor.client);
+  registerProviderSetupIpc(supervisor.client);
+  registerScheduledStepIpc(supervisor.client);
   registerGreenhouseDiscoveryIpc(supervisor.client);
+  registerLinkedInImportIpc(supervisor.client);
+  registerBoardImportIpc(supervisor.client);
+  registerEmployerHandoffIpc(supervisor.client);
+  registerEmployerNativeStepIpc(supervisor.client);
+  registerApplicationAuthorityIpc(supervisor.client);
+  registerApplicationPlanningIpc(supervisor.client);
   registerGreenhouseApplicationIpc(supervisor.client);
+  registerSavedBoardLaunchIpc(supervisor.client);
+  registerFinalSubmissionIpc(supervisor.client);
+  registerScheduledApplicationIpc(supervisor.client);
   registerJobReadinessIpc(supervisor.client);
   registerMailDraftIpc(supervisor.client);
   registerCalendarEventIpc(supervisor.client);
@@ -1224,63 +1259,7 @@ export function registerWorkbenchIpc(
         requiredText(applicationIdValue, "Application id", 100),
       ),
   );
-  ipcMain.handle(
-    "portals:execute-application-field",
-    async (
-      event,
-      runIdValue: unknown,
-      bindingIdValue: unknown,
-      fingerprintValue: unknown,
-      greenhouseFingerprintValue: unknown,
-    ) => {
-      const runId = requiredText(runIdValue, "Supervised portal run id", 100);
-      const bindingId = requiredText(bindingIdValue, "Field binding id", 100);
-      const fingerprint = requiredText(
-        fingerprintValue,
-        "Reviewed page fingerprint",
-        200,
-      );
-      const greenhouseFingerprint =
-        greenhouseFingerprintValue == null
-          ? null
-          : requiredText(
-              greenhouseFingerprintValue,
-              "Greenhouse form review fingerprint",
-              64,
-            );
-      if (
-        greenhouseFingerprint !== null &&
-        !/^[a-f0-9]{64}$/.test(greenhouseFingerprint)
-      )
-        throw new TypeError("Greenhouse form review fingerprint is invalid.");
-      const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-      const options = {
-        type: "warning" as const,
-        title: "Populate this exact approved field?",
-        message:
-          "One reviewed answer will be entered into the currently observed field.",
-        detail:
-          "The backend will reject changed pages, answers, controls, legal attestations, uploads, signatures, custom widgets, and all final-submit actions." +
-          (greenhouseFingerprint
-            ? " The current Greenhouse form review must also classify this exact control for reviewed native-field execution."
-            : ""),
-        buttons: ["Cancel", "Populate exact approved field"],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-      };
-      const confirmation = owner
-        ? await dialog.showMessageBox(owner, options)
-        : await dialog.showMessageBox(options);
-      if (confirmation.response !== 1) return null;
-      return supervisor.client.executeApplicationField(
-        runId,
-        bindingId,
-        fingerprint,
-        greenhouseFingerprint,
-      );
-    },
-  );
+  registerFullApplicationFieldIpc(supervisor.client);
   ipcMain.handle(
     "portals:list-application-field-executions",
     (_event, applicationIdValue: unknown) =>
@@ -1379,6 +1358,13 @@ export function registerWorkbenchIpc(
     "portals:review-linkedin-job-identity",
     (_event, runIdValue: unknown) =>
       supervisor.client.reviewLinkedInJobIdentity(
+        uuid(runIdValue, "Supervised portal run id"),
+      ),
+  );
+  ipcMain.handle(
+    "portals:review-linkedin-job-posting",
+    (_event, runIdValue: unknown) =>
+      supervisor.client.reviewLinkedInJobPosting(
         uuid(runIdValue, "Supervised portal run id"),
       ),
   );

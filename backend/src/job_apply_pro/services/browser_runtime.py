@@ -13,8 +13,15 @@ from shutil import rmtree
 from threading import RLock
 from typing import Never, Protocol
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from job_apply_pro.browser.operation_permits import (
+    OperationPermitError,
+    RuntimeOperationAuthority,
+    RuntimeOperationPermit,
+    RuntimeOperationPermits,
+    WorkerOperationScope,
+)
 from job_apply_pro.domain.browser import (
     BrowserAction,
     BrowserActionDisposition,
@@ -54,6 +61,7 @@ from job_apply_pro.domain.browser import (
     VerificationKind,
 )
 from job_apply_pro.domain.checkpoints import EncryptedCheckpointRecord
+from job_apply_pro.domain.employer_handoff import EmployerHandoffAdmission, EmployerHandoffApproval
 from job_apply_pro.domain.external_effects import (
     ExternalEffectKind,
     ExternalEffectReconciliationKind,
@@ -62,6 +70,17 @@ from job_apply_pro.domain.external_effects import (
 )
 from job_apply_pro.domain.greenhouse_form import GreenhouseFormAction, GreenhouseFormStage
 from job_apply_pro.domain.portals import PortalCapability, PortalKind
+from job_apply_pro.domain.provider_setup import (
+    ProviderSetupAuthority,
+    ProviderSetupScope,
+    is_provider_setup,
+    validate_provider_profile,
+)
+from job_apply_pro.domain.search_execution import (
+    SearchSessionAuthority,
+    SearchSessionScope,
+    is_search_workflow,
+)
 from job_apply_pro.domain.workflow import utc_now
 from job_apply_pro.portals.catalog import (
     PortalCatalog,
@@ -76,6 +95,10 @@ from job_apply_pro.services.external_effects import (
 from job_apply_pro.services.greenhouse_form import (
     GreenhouseFormContractError,
     GreenhouseFormContractService,
+)
+from job_apply_pro.storage.employer_handoff_repository import (
+    EmployerHandoffConflictError,
+    EmployerHandoffRepository,
 )
 from job_apply_pro.storage.external_effect_repository import ExternalEffectConflictError
 from job_apply_pro.storage.repository_contracts import (
@@ -301,6 +324,7 @@ class BrowserRuntimeService:
         browser_artifact_dir: Path,
         default_headless: bool,
         automation_enabled: bool,
+        employer_handoffs: EmployerHandoffRepository | None = None,
     ) -> None:
         self._repository = repository
         self._workbench = workbench
@@ -312,22 +336,206 @@ class BrowserRuntimeService:
         self._browser_artifact_dir = browser_artifact_dir.resolve()
         self._default_headless = default_headless
         self._automation_enabled = automation_enabled
+        if automation_enabled and employer_handoffs is None:
+            raise BrowserPolicyError("External browser runtime requires employer admission storage")
+        self._employer_handoffs = employer_handoffs
+        self._operation_permits = RuntimeOperationPermits()
+        self._confirmed_operations: dict[
+            str, tuple[BrowserActionResult, WorkerOperationScope, str]
+        ] = {}
 
     @_serialize_profile_lifecycle
     def create_session(self, command: BrowserSessionCreate) -> BrowserSessionSnapshot:
-        if self._workbench.get_snapshot(command.workflow_id) is None:
+        if is_search_workflow(command.workflow_id) or is_provider_setup(command.workflow_id):
+            raise BrowserPolicyError("Saved search sessions require dedicated native admission")
+        return self._create_session(command)
+
+    @_serialize_profile_lifecycle
+    def create_provider_setup(
+        self, scope: ProviderSetupScope, authority: ProviderSetupAuthority
+    ) -> BrowserSessionSnapshot:
+        authority.validate_provider_setup(scope)
+        for prior in self._repository.list_snapshots():
+            if prior.profile_name == scope.profile_name and prior.state in {
+                BrowserSessionState.FAILED,
+                BrowserSessionState.STARTING,
+            }:
+                raise BrowserPolicyError("Prior provider launch outcome requires explicit close")
+        command = BrowserSessionCreate.model_validate(
+            {
+                "workflow_id": scope.workflow_id,
+                "start_url": scope.start_url,
+                "profile_name": scope.profile_name,
+                "headless": False,
+                "allowed_origins": scope.allowed_origins,
+            }
+        )
+        return self._create_session(command, provider_scope=scope, provider_authority=authority)
+
+    @_serialize_profile_lifecycle
+    def close_provider_setup(self, session_id: str) -> BrowserSessionSnapshot:
+        record = self._record(session_id)
+        if not is_provider_setup(record.workflow_id):
+            raise BrowserPolicyError("Dedicated provider session required")
+        if record.state == BrowserSessionState.STOPPED:
+            return _public_snapshot(record)
+        _, candidate, provider = record.workflow_id.split(":")
+        scope = ProviderSetupScope.model_validate(
+            {"profile_id": candidate, "provider": provider, "browser_session_id": session_id}
+        )
+        if record.profile_name != scope.profile_name or set(record.allowed_origins) != set(
+            scope.allowed_origins
+        ):
+            raise BrowserPolicyError("Provider close scope changed")
+        self._worker.call("stop_provider_setup", {"provider_scope": scope.model_dump(mode="json")})
+        return _public_snapshot(self._repository.set_state(session_id, BrowserSessionState.STOPPED))
+
+    @_serialize_profile_lifecycle
+    def create_search_session(
+        self, scope: SearchSessionScope, authority: SearchSessionAuthority
+    ) -> BrowserSessionSnapshot:
+        """Internal startup only. No application record or browser-action permit is created."""
+        authority.validate_search_session(scope)
+        binding = scope.account.binding
+        command = BrowserSessionCreate.model_validate(
+            {
+                "workflow_id": scope.workflow_id,
+                "start_url": scope.policy.policy.saved_search_url,
+                "engine": binding.browser_engine,
+                "profile_name": binding.browser_profile_name,
+                "headless": False,
+                "allowed_origins": list(binding.allowed_origins),
+            }
+        )
+        if str(command.start_url) != scope.policy.policy.saved_search_url:
+            raise BrowserPolicyError("Saved search URL would be normalized; review the exact URL")
+        return self._create_session(command, search_scope=scope, search_authority=authority)
+
+    @_serialize_profile_lifecycle
+    def create_employer_target(
+        self, admission_id: str, approval: EmployerHandoffApproval
+    ) -> BrowserSessionSnapshot:
+        repository = self._employer_handoffs
+        if repository is None:
+            raise BrowserPolicyError("Employer admission storage is unavailable")
+        admission = repository.admission(admission_id)
+        if (
+            admission.review_fingerprint != approval.expected_review_fingerprint
+            or admission.target.origin != approval.approved_target_origin
+            or admission.state != "PREPARED"
+            or admission.expires_at <= utc_now()
+        ):
+            raise BrowserPolicyError("Employer admission is stale or mismatched")
+        source = self._active_record(admission.context.source_session_id, allow_takeover=True)
+        observed = source.observation
+        if (
+            source.workflow_id != admission.context.source_workflow_id
+            or observed is None
+            or observed.page_fingerprint != admission.source_page_fingerprint
+            or observed.sequence != admission.target.source_sequence
+            or not any(
+                c.control_key == admission.control_key and c.observed_target == admission.target
+                for c in observed.controls
+            )
+        ):
+            raise BrowserPolicyError("Employer source observation changed after review")
+        self._ensure_no_unresolved_effect(source.id)
+        command = BrowserSessionCreate.model_validate(
+            {
+                "workflow_id": admission.context.workflow_id,
+                "start_url": admission.target.display_url,
+                "engine": source.engine,
+                "profile_name": admission.target_profile_name,
+                "headless": source.headless,
+                "allowed_origins": [admission.target.origin],
+            }
+        )
+        return self._create_session(command, target_admission=admission)
+
+    def _create_session(
+        self,
+        command: BrowserSessionCreate,
+        *,
+        target_admission: EmployerHandoffAdmission | None = None,
+        provider_scope: ProviderSetupScope | None = None,
+        provider_authority: ProviderSetupAuthority | None = None,
+        search_scope: SearchSessionScope | None = None,
+        search_authority: SearchSessionAuthority | None = None,
+    ) -> BrowserSessionSnapshot:
+        if provider_scope is not None:
+            if (
+                provider_authority is None
+                or search_scope is not None
+                or target_admission is not None
+                or command.workflow_id != provider_scope.workflow_id
+            ):
+                raise BrowserPolicyError("Exact provider setup scope required")
+            provider_authority.validate_provider_setup(provider_scope)
+        elif is_provider_setup(command.workflow_id):
+            raise BrowserPolicyError("Dedicated provider setup admission required")
+        if search_scope is not None:
+            if (
+                target_admission is not None
+                or search_authority is None
+                or command.workflow_id != search_scope.workflow_id
+            ):
+                raise BrowserPolicyError("Search scope is not a target or application workflow")
+            search_authority.validate_search_session(search_scope)
+        elif is_search_workflow(command.workflow_id):
+            raise BrowserPolicyError("Saved search admission is required")
+        if (
+            provider_scope is None
+            and search_scope is None
+            and self._workbench.get_snapshot(command.workflow_id) is None
+        ):
             raise LookupError(f"Workflow {command.workflow_id} was not found")
         start_url = str(command.start_url)
         start_origin = _origin(start_url)
         allowed_origins = {start_origin}
         allowed_origins.update(_origin(value) for value in command.allowed_origins)
         normalized_origins = sorted(allowed_origins)
+        if (
+            provider_scope is None
+            and search_scope is None
+            and target_admission is None
+            and self._employer_handoffs is not None
+        ):
+            try:
+                self._employer_handoffs.require_direct_scope(
+                    command.workflow_id, normalized_origins, allow_source_less_read=True
+                )
+            except EmployerHandoffConflictError as error:
+                raise BrowserPolicyError(str(error)) from None
         if not self._automation_enabled and not all(
             _is_loopback(origin) for origin in allowed_origins
         ):
             raise BrowserPolicyError(
                 "External browser origins remain disabled; use a loopback fixture URL"
             )
+        if command.profile_name.casefold().startswith("provider-"):
+            owner: UUID | str
+            provider: str
+            if command.engine != BrowserEngine.CHROMIUM:
+                raise BrowserPolicyError("Managed provider profiles require their original engine")
+            if provider_scope is not None:
+                owner, provider = provider_scope.profile_id, provider_scope.provider
+            elif search_scope is not None:
+                owner, provider = (
+                    search_scope.profile_id,
+                    search_scope.policy.policy.portal.value.lower(),
+                )
+            else:
+                workflow = self._workbench.get_snapshot(command.workflow_id)
+                if workflow is None:
+                    raise BrowserPolicyError(
+                        "Managed provider profile requires a candidate workflow"
+                    )
+                owner = workflow.profile_id
+                provider = command.profile_name.split("-")[1]
+            try:
+                validate_provider_profile(command.profile_name, owner, provider, normalized_origins)
+            except ValueError as error:
+                raise BrowserPolicyError(str(error)) from None
         engine_root = self._browser_data_dir / command.engine.value
         profile_dir = engine_root / command.profile_name
         if os.path.lexists(engine_root) and _is_reparse_point(engine_root):
@@ -338,6 +546,12 @@ class BrowserRuntimeService:
             if existing.profile_name.casefold() == command.profile_name.casefold()
             and existing.engine is command.engine
         ]
+        if self._employer_handoffs is not None and any(
+            self._employer_handoffs.is_private_session(existing.id) for existing in profile_history
+        ):
+            raise BrowserPolicyError("Private target profiles require a fresh isolated admission")
+        if target_admission is not None and profile_history:
+            raise BrowserPolicyError("Employer target requires a new unused profile")
         for existing in profile_history:
             if existing.state in _ACTIVE_PROFILE_STATES:
                 raise BrowserSessionStateError(
@@ -368,7 +582,11 @@ class BrowserRuntimeService:
             raise BrowserPolicyError(
                 "Untracked browser profile storage already exists; use a new profile name"
             )
-        session_id = str(uuid4())
+        session_id = (
+            str(search_scope.browser_session_id) if search_scope is not None else str(uuid4())
+        )
+        if provider_scope is not None:
+            session_id = str(provider_scope.browser_session_id)
         now = utc_now()
         profile_dir = profile_dir.resolve()
         artifact_dir = (self._browser_artifact_dir / session_id).resolve()
@@ -391,31 +609,68 @@ class BrowserRuntimeService:
             artifact_dir=str(artifact_dir),
             headless=self._default_headless if command.headless is None else command.headless,
         )
-        self._repository.add(record)
+        if target_admission is None:
+            self._repository.add(record)
+        else:
+            if self._employer_handoffs is None:
+                raise BrowserPolicyError("Employer admission storage is unavailable")
+            self._employer_handoffs.reserve_target(target_admission.id, record)
         try:
-            result = self._worker.call(
-                "start_session",
-                {
-                    "session_id": session_id,
-                    "workflow_id": command.workflow_id,
-                    "engine": command.engine.value,
-                    "profile_dir": str(profile_dir),
-                    "artifact_dir": str(artifact_dir),
-                    "start_url": start_url,
-                    "current_url": start_url,
-                    "allowed_origins": normalized_origins,
-                    "headless": record.headless,
-                },
-            )
+            launch_data: dict[str, object] = {
+                "session_id": session_id,
+                "workflow_id": command.workflow_id,
+                "engine": command.engine.value,
+                "profile_dir": str(profile_dir),
+                "artifact_dir": str(artifact_dir),
+                "start_url": start_url,
+                "current_url": start_url,
+                "allowed_origins": normalized_origins,
+                "headless": record.headless,
+            }
+            method = "start_session"
+            if provider_scope is not None:
+                assert provider_authority is not None
+                provider_authority.validate_provider_setup(provider_scope)
+                method = "start_provider_setup"
+                launch_data["provider_scope"] = provider_scope.model_dump(mode="json")
+            if search_scope is not None:
+                assert search_authority is not None
+                search_authority.validate_search_session(search_scope)
+                method = "start_search_session"
+                launch_data["search_scope"] = search_scope.model_dump(mode="json")
+            if target_admission is not None:
+                method = "start_target_session"
+                launch_data.update(
+                    {
+                        "source_session_id": target_admission.context.source_session_id,
+                        "source_sequence": target_admission.target.source_sequence,
+                        "source_page_fingerprint": target_admission.source_page_fingerprint,
+                        "target_reference": target_admission.target.reference,
+                        "approved_origin": target_admission.target.origin,
+                    }
+                )
+            result = self._worker.call(method, launch_data)
             observation = BrowserObservation.model_validate(result)
             self._validate_observation(record, observation)
             saved = self._repository.save_observation(
-                session_id, BrowserSessionState.ACTIVE, observation
+                session_id,
+                BrowserSessionState.USER_TAKEOVER
+                if provider_scope is not None
+                else BrowserSessionState.ACTIVE,
+                observation,
             )
             self._save_checkpoint(saved, observation, pending_action=None)
+            if target_admission is not None and self._employer_handoffs is not None:
+                self._employer_handoffs.finish_admission(target_admission.id, launched=True)
             return _public_snapshot(saved)
         except Exception:
             self._repository.set_state(session_id, BrowserSessionState.FAILED)
+            if (
+                target_admission is not None
+                and self._employer_handoffs is not None
+                and self._employer_handoffs.admission(target_admission.id).state == "LAUNCHING"
+            ):
+                self._employer_handoffs.finish_admission(target_admission.id, launched=False)
             raise
 
     def get_session(self, session_id: str) -> BrowserSessionSnapshot:
@@ -731,10 +986,71 @@ class BrowserRuntimeService:
         saved = self._repository.save_observation(session_id, record.state, observation)
         return _public_snapshot(saved)
 
-    def execute_action(self, session_id: str, action: BrowserAction) -> BrowserActionResult:
-        record = self._active_record(session_id)
+    @_serialize_profile_lifecycle
+    def prepare_operation(
+        self, session_id: str, action: BrowserAction, authority: RuntimeOperationAuthority
+    ) -> RuntimeOperationPermit:
+        """Internal only: capture and validate persisted, exact one-effect authority."""
         self._ensure_no_unresolved_effect(session_id)
-        self._validate_action(record, action)
+        observed = self.observe(session_id)
+        try:
+            return self._operation_permits.issue(observed, action, authority)
+        except OperationPermitError as error:
+            raise BrowserPolicyError(str(error)) from None
+
+    @_serialize_profile_lifecycle
+    def execute_permitted_action(
+        self, session_id: str, action: BrowserAction, permit: RuntimeOperationPermit
+    ) -> BrowserActionResult:
+        """Consume the exact in-process capability; JSON endpoints cannot invoke this."""
+        self._active_record(session_id)
+        observed = self.observe(session_id)
+        try:
+            proof = self._operation_permits.consume(permit, observed, action)
+        except OperationPermitError as error:
+            raise BrowserPolicyError(str(error)) from None
+        return self._execute_action(session_id, action, operation_scope=proof)
+
+    @_serialize_profile_lifecycle
+    def consume_confirmed_operation(self, result: BrowserActionResult) -> WorkerOperationScope:
+        """One-use internal receipt for this instance's exact confirmed effect."""
+        receipt = self._confirmed_operations.pop(result.id, None)
+        if receipt is None or receipt[0] != result:
+            raise BrowserPolicyError("Exact confirmed operation receipt is unavailable")
+        _, scope, operation_id = receipt
+        effect = self._external_effects.get(operation_id)
+        if (
+            scope.expires_at + 120 < utc_now().timestamp()
+            or effect is None
+            or effect.operation.status is not ExternalEffectStatus.CONFIRMED
+            or effect.operation.subject_id != result.session_id
+            or len(effect.attempts) != 1
+            or effect.attempts[0].id != result.id
+            or effect.attempts[0].status is not ExternalEffectStatus.CONFIRMED
+            or not result.verified
+            or result.error is not None
+        ):
+            raise BrowserPolicyError("Exact confirmed operation receipt no longer proves dispatch")
+        return scope
+
+    @_serialize_profile_lifecycle
+    def execute_action(self, session_id: str, action: BrowserAction) -> BrowserActionResult:
+        return self._execute_action(session_id, action)
+
+    def _execute_action(
+        self,
+        session_id: str,
+        action: BrowserAction,
+        *,
+        operation_scope: WorkerOperationScope | None = None,
+    ) -> BrowserActionResult:
+        record = self._active_record(session_id)
+        if is_search_workflow(record.workflow_id) or is_provider_setup(record.workflow_id):
+            raise BrowserPolicyError(
+                "Saved search sessions are capture-only; browser actions are denied"
+            )
+        self._ensure_no_unresolved_effect(session_id)
+        self._validate_action(record, action, operation_scope=operation_scope)
         source_observation = record.observation
         reconcilable_field_action = self._is_reconcilable_field_action(action)
         upload_intent = self._upload_reconciliation_intent(record, action, source_observation)
@@ -751,7 +1067,14 @@ class BrowserRuntimeService:
             )
         sequence = self._repository.next_action_sequence(session_id)
         action_request = action.model_dump(mode="json")
-        effect_key = f"browser:{session_id}:{sequence}"
+        effect_key = (
+            f"authorized-browser:{operation_scope.authority.operation_id}"
+            if operation_scope
+            else f"browser:{session_id}:{sequence}"
+        )
+        ledger_request = action_request.copy()
+        if operation_scope:
+            ledger_request["runtime_authority"] = operation_scope.model_dump(mode="json")
         # The ledger owns an independent transaction. End the repository's read
         # transaction so SQLite can durably commit admission before worker I/O.
         self._repository.release_transaction()
@@ -762,14 +1085,14 @@ class BrowserRuntimeService:
                 subject_type="browser_session",
                 subject_id=session_id,
                 actor="browser-runtime",
-                request=action_request,
+                request=ledger_request,
             )
             operation = self._external_effects.require_fresh(admission).operation
             attempt = self._external_effects.prepare_attempt(
                 operation.id,
                 provider="playwright",
                 target_code=action.kind.value,
-                request=action_request,
+                request=ledger_request,
                 native_key=effect_key,
             )
             if reconcilable_field_action:
@@ -830,9 +1153,12 @@ class BrowserRuntimeService:
             ) from error
 
         try:
+            params: dict[str, object] = {"session_id": session_id, "action": action_request}
+            if operation_scope:
+                params["operation_scope"] = operation_scope.model_dump(mode="json")
             result = self._worker.call(
-                "execute",
-                {"session_id": session_id, "action": action_request},
+                "execute_permitted" if operation_scope else "execute",
+                params,
                 timeout_seconds=max(75, action.timeout_ms / 1_000 + 10),
             )
         except Exception as error:
@@ -969,6 +1295,17 @@ class BrowserRuntimeService:
                 status=ExternalEffectStatus.FAILED,
                 error_code="PRECONDITION_FAILED",
             )
+        if operation_scope is not None and disposition is BrowserActionDisposition.CONFIRMED:
+            self._confirmed_operations = {
+                key: value
+                for key, value in self._confirmed_operations.items()
+                if value[1].expires_at + 120 > utc_now().timestamp()
+            }
+            self._confirmed_operations[action_result.id] = (
+                action_result,
+                operation_scope,
+                operation.id,
+            )
         return action_result
 
     @_serialize_profile_lifecycle
@@ -981,6 +1318,8 @@ class BrowserRuntimeService:
     @_serialize_profile_lifecycle
     def resume(self, session_id: str) -> BrowserSessionSnapshot:
         record = self._record(session_id)
+        if is_provider_setup(record.workflow_id):
+            raise BrowserPolicyError("Provider sign-in is manual only")
         if record.state is not BrowserSessionState.USER_TAKEOVER:
             raise BrowserSessionStateError("Browser session is not in user takeover")
         self._ensure_no_unresolved_effect(session_id)
@@ -995,6 +1334,14 @@ class BrowserRuntimeService:
 
     @_serialize_profile_lifecycle
     def restart(self, session_id: str) -> BrowserSessionSnapshot:
+        if is_search_workflow(self._record(session_id).workflow_id) or is_provider_setup(
+            self._record(session_id).workflow_id
+        ):
+            raise BrowserPolicyError("Saved search restart requires a fresh native review")
+        if self._employer_handoffs is not None and self._employer_handoffs.is_private_session(
+            session_id
+        ):
+            raise BrowserPolicyError("Private target recovery requires a fresh admission")
         self._active_record(session_id, allow_takeover=True)
         self._ensure_no_unresolved_effect(session_id)
         result = self._worker.call("restart_session", {"session_id": session_id})
@@ -2577,7 +2924,95 @@ class BrowserRuntimeService:
             "Browser action outcome is uncertain; automatic retry is blocked pending reconciliation"
         ) from cause
 
-    def _validate_action(self, record: BrowserSessionRecord, action: BrowserAction) -> None:
+    def _validate_action(
+        self,
+        record: BrowserSessionRecord,
+        action: BrowserAction,
+        *,
+        operation_scope: WorkerOperationScope | None = None,
+    ) -> None:
+        if (
+            action.verification.kind
+            in {VerificationKind.APPLICATION_SUBMITTED, VerificationKind.APPLICATION_STARTED}
+            and operation_scope is None
+        ):
+            raise BrowserPolicyError("Separate exact native operation authority is required")
+        if (
+            action.kind not in {BrowserActionKind.WAIT_FOR, BrowserActionKind.SCREENSHOT}
+            and self._employer_handoffs is not None
+        ):
+            allowed_receipt_id = (
+                operation_scope.authority.operation_id
+                if operation_scope is not None
+                and operation_scope.authority.purpose == "FINAL_SUBMISSION"
+                else None
+            )
+            try:
+                self._employer_handoffs.require_runtime_mutation(
+                    record.workflow_id, allowed_receipt_id=allowed_receipt_id
+                )
+            except EmployerHandoffConflictError as error:
+                raise BrowserPolicyError(str(error)) from None
+        private_observation = bool(record.observation and record.observation.private_context)
+        guarded = bool(
+            self._employer_handoffs and self._employer_handoffs.is_private_session(record.id)
+        )
+        if operation_scope is not None:
+            # Storage is mandatory even in local fixture mode. A missing dependency
+            # must never convert a private/admitted context into a direct-board session.
+            repository = self._employer_handoffs
+            if repository is None:
+                raise BrowserPolicyError("Operation authority storage is unavailable")
+            scope = operation_scope.authority
+            repository.require_operation_context(
+                scope.application_id,
+                scope.run_id,
+                record.id,
+                record.workflow_id,
+                record.allowed_origins,
+            )
+            if guarded or private_observation:
+                if not guarded or not private_observation or scope.employer_binding_id is None:
+                    raise BrowserPolicyError("Exact active destination binding is required")
+                binding = repository.binding(scope.employer_binding_id)
+                observed = record.observation
+                assert observed is not None and observed.private_context is not None
+                private = observed.private_context
+                if (
+                    binding.status != "ACTIVE"
+                    or binding.revision != scope.employer_binding_revision
+                    or binding.browser_session_id != record.id
+                    or binding.run_id != scope.run_id
+                    or binding.context.application_id != scope.application_id
+                    or binding.context.workflow_id != record.workflow_id
+                    or binding.destination_origin != observed.origin
+                    or record.allowed_origins != [binding.destination_origin]
+                    or binding.browser_context_id != private.browser_context_id
+                    or binding.account_context_fingerprint != private.account_context_fingerprint
+                    or binding.destination_target_fingerprint != private.target_fingerprint
+                    or binding.destination_url_fingerprint != private.current_url_fingerprint
+                ):
+                    raise BrowserPolicyError("Exact active destination authority changed")
+            elif scope.employer_binding_id is not None:
+                raise BrowserPolicyError("Employer binding cannot authorize a direct session")
+        elif private_observation and action.kind not in {
+            BrowserActionKind.WAIT_FOR,
+            BrowserActionKind.SCREENSHOT,
+        }:
+            raise BrowserPolicyError("Reviewed destination binding execution is required")
+        if (
+            action.kind not in {BrowserActionKind.WAIT_FOR, BrowserActionKind.SCREENSHOT}
+            and self._employer_handoffs is not None
+        ):
+            if guarded and operation_scope is None:
+                raise BrowserPolicyError("Reviewed destination binding execution is required")
+            try:
+                if not guarded:
+                    self._employer_handoffs.require_direct_scope(
+                        record.workflow_id, record.allowed_origins
+                    )
+            except EmployerHandoffConflictError as error:
+                raise BrowserPolicyError(str(error)) from None
         if action.confirmation is ConfirmationState.REQUIRED:
             raise BrowserPolicyError("Browser action still requires user confirmation")
         if (
@@ -2620,6 +3055,10 @@ class BrowserRuntimeService:
         *,
         pending_action: BrowserAction | None,
     ) -> None:
+        if is_search_workflow(record.workflow_id) or is_provider_setup(record.workflow_id):
+            # Search has independent encrypted admission/capture provenance, not
+            # application workflow state or application recovery checkpoints.
+            return
         workflow = self._workbench.get_snapshot(record.workflow_id)
         if workflow is None:
             raise LookupError(f"Workflow {record.workflow_id} was not found")

@@ -22,7 +22,7 @@ def test_answer_revision_migration_backfills_ciphertext_without_decryption(
     database_url = f"sqlite:///{database_path.as_posix()}"
     monkeypatch.setenv("JAP_DATABASE_URL", database_url)
     get_settings.cache_clear()
-    config = Config("backend/alembic.ini")
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(config, "20260812_0017")
     engine = create_engine(database_url)
     ciphertext = "jap:v1:existing-ciphertext"
@@ -94,7 +94,7 @@ def test_answer_revision_migration_backfills_ciphertext_without_decryption(
         ciphertext,
     )
     get_settings.cache_clear()
-    config = Config("backend/alembic.ini")
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
 
     command.upgrade(config, "head")
     command.upgrade(config, "head")

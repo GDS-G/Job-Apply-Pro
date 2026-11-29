@@ -1,6 +1,7 @@
 import type { IpcMainInvokeEvent } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  FullApplicationAssessment,
   GreenhouseApplicationLaunchPreview,
   GreenhouseFormActionPreview,
   SupervisedPortalRunSnapshot,
@@ -17,7 +18,7 @@ vi.mock("electron", () => ({
   ipcMain: {
     handle: (name: string, listener: Handler) => handlers.set(name, listener),
   },
-  BrowserWindow: { fromWebContents: () => undefined },
+  BrowserWindow: { fromWebContents: () => ({ isDestroyed: () => false }) },
   dialog: { showMessageBox },
 }));
 
@@ -41,7 +42,7 @@ const preview: GreenhouseApplicationLaunchPreview = {
   notice: "Synthetic reviewed launch.",
 };
 const run = {
-  id: "run-1",
+  id: "6f3cf568-ec3b-4d8c-bccb-49ca1db4bb35",
   portal: "GREENHOUSE",
   workflow_id: "workflow-1",
   browser_session_id: "browser-1",
@@ -61,12 +62,12 @@ const run = {
 const formReview = "d".repeat(64);
 const formPreview = {
   application_id: "app-1",
-  run_id: "run-1",
+  run_id: "6f3cf568-ec3b-4d8c-bccb-49ca1db4bb35",
   action: "REVIEW_DOCUMENT_UPLOAD",
   control_key: "resume",
   form_review_fingerprint: formReview,
   workflow_id: "workflow-1",
-  page_fingerprint: "greenhouse-document-page",
+  page_fingerprint: "a".repeat(32),
   page_type: "DOCUMENT_UPLOAD",
   stage: "DOCUMENTS",
   control_label: "Resume",
@@ -80,6 +81,8 @@ const formPreview = {
 
 describe("Reviewed Greenhouse native launch boundary", () => {
   const client = {
+    getScheduledStepContext: vi.fn(),
+    createScheduledStepGrant: vi.fn(),
     previewGreenhouseApplicationLaunch:
       vi.fn<BackendClient["previewGreenhouseApplicationLaunch"]>(),
     startGreenhouseApplicationLaunch:
@@ -88,9 +91,19 @@ describe("Reviewed Greenhouse native launch boundary", () => {
       vi.fn<BackendClient["previewGreenhouseFormAction"]>(),
     executeGreenhouseFormAction:
       vi.fn<BackendClient["executeGreenhouseFormAction"]>(),
+    previewFullApplication: vi.fn<BackendClient["previewFullApplication"]>(),
+    executeFullApplicationStep:
+      vi.fn<BackendClient["executeFullApplicationStep"]>(),
   };
+  const frame = {};
   const invoke = async (channel: string, ...args: unknown[]) =>
-    handlers.get(channel)!({ sender: {} } as IpcMainInvokeEvent, ...args);
+    handlers.get(channel)!(
+      {
+        sender: { isDestroyed: () => false, mainFrame: frame },
+        senderFrame: frame,
+      } as unknown as IpcMainInvokeEvent,
+      ...args,
+    );
 
   beforeEach(() => {
     handlers.clear();
@@ -103,6 +116,30 @@ describe("Reviewed Greenhouse native launch boundary", () => {
       .mockReset()
       .mockResolvedValue(formPreview);
     client.executeGreenhouseFormAction.mockReset().mockResolvedValue(run);
+    client.previewFullApplication.mockReset().mockResolvedValue({
+      policy_version: "full-application-plan-v1",
+      portal: "GREENHOUSE",
+      supported: true,
+      execution_authorized: false,
+      page_fingerprint: formPreview.page_fingerprint,
+      review_fingerprint: hash,
+      ready_to_advance: true,
+      greenhouse_form: { review_fingerprint: formReview },
+      controls: [
+        { control_key: "resume", action: "REVIEW_DOCUMENT_UPLOAD" },
+        { control_key: "next", action: "REVIEW_NAVIGATION" },
+      ],
+    } as FullApplicationAssessment);
+    client.executeFullApplicationStep
+      .mockReset()
+      .mockImplementation(async (input) => ({
+        ...input,
+        field_execution: null,
+        run,
+        operation_verified: true,
+        capture_required: true,
+        notice: "Capture again",
+      }));
     registerGreenhouseApplicationIpc(client);
   });
 
@@ -131,6 +168,7 @@ describe("Reviewed Greenhouse native launch boundary", () => {
     );
     expect(client.startGreenhouseApplicationLaunch).not.toHaveBeenCalled();
     expect(showMessageBox).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         defaultId: 0,
         cancelId: 0,
@@ -196,7 +234,7 @@ describe("Reviewed Greenhouse native launch boundary", () => {
   it("refetches an exact upload preview and requires cancel-default native review", async () => {
     const input = {
       application_id: "app-1",
-      run_id: "run-1",
+      run_id: "6f3cf568-ec3b-4d8c-bccb-49ca1db4bb35",
       action: "REVIEW_DOCUMENT_UPLOAD" as const,
       control_key: "resume",
       form_review_fingerprint: formReview,
@@ -209,10 +247,15 @@ describe("Reviewed Greenhouse native launch boundary", () => {
     );
     expect(client.executeGreenhouseFormAction).not.toHaveBeenCalled();
     expect(showMessageBox).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         defaultId: 0,
         cancelId: 0,
-        buttons: ["Cancel", "Upload reviewed document"],
+        buttons: [
+          "Cancel",
+          "Upload reviewed document",
+          "Schedule this exact step...",
+        ],
         detail: expect.stringContaining("candidate-resume.pdf"),
       }),
     );
@@ -221,10 +264,18 @@ describe("Reviewed Greenhouse native launch boundary", () => {
     await expect(
       invoke("greenhouse-form-action:execute", input),
     ).resolves.toEqual(run);
-    expect(client.executeGreenhouseFormAction).toHaveBeenCalledExactlyOnceWith({
-      ...input,
-      preview_fingerprint: formPreview.preview_fingerprint,
-      confirmation_phrase: "UPLOAD REVIEWED GREENHOUSE DOCUMENT",
+    expect(client.executeFullApplicationStep).toHaveBeenCalledExactlyOnceWith({
+      application_id: input.application_id,
+      run_id: input.run_id,
+      control_key: input.control_key,
+      action: input.action,
+      review_page_fingerprint: formPreview.page_fingerprint,
+      plan_review_fingerprint: hash,
+      greenhouse_approval: {
+        ...input,
+        preview_fingerprint: formPreview.preview_fingerprint,
+        confirmation_phrase: "UPLOAD REVIEWED GREENHOUSE DOCUMENT",
+      },
     });
   });
 
@@ -244,7 +295,7 @@ describe("Reviewed Greenhouse native launch boundary", () => {
     showMessageBox.mockResolvedValueOnce({ response: 1 });
     const input = {
       application_id: "app-1",
-      run_id: "run-1",
+      run_id: "6f3cf568-ec3b-4d8c-bccb-49ca1db4bb35",
       action: "REVIEW_NAVIGATION" as const,
       control_key: "next",
       form_review_fingerprint: formReview,
@@ -254,22 +305,35 @@ describe("Reviewed Greenhouse native launch boundary", () => {
       invoke("greenhouse-form-action:execute", input),
     ).resolves.toEqual(run);
     expect(showMessageBox).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
-        buttons: ["Cancel", "Advance reviewed form"],
+        buttons: [
+          "Cancel",
+          "Advance reviewed form",
+          "Schedule this exact step...",
+        ],
         detail: expect.stringContaining("It cannot submit the application"),
       }),
     );
-    expect(client.executeGreenhouseFormAction).toHaveBeenCalledWith({
-      ...input,
-      preview_fingerprint: navigation.preview_fingerprint,
-      confirmation_phrase: "ADVANCE REVIEWED GREENHOUSE FORM",
+    expect(client.executeFullApplicationStep).toHaveBeenCalledWith({
+      application_id: input.application_id,
+      run_id: input.run_id,
+      control_key: input.control_key,
+      action: input.action,
+      review_page_fingerprint: formPreview.page_fingerprint,
+      plan_review_fingerprint: hash,
+      greenhouse_approval: {
+        ...input,
+        preview_fingerprint: navigation.preview_fingerprint,
+        confirmation_phrase: "ADVANCE REVIEWED GREENHOUSE FORM",
+      },
     });
   });
 
   it("rejects incomplete or cross-action backend previews before native review", async () => {
     const input = {
       application_id: "app-1",
-      run_id: "run-1",
+      run_id: "6f3cf568-ec3b-4d8c-bccb-49ca1db4bb35",
       action: "REVIEW_DOCUMENT_UPLOAD" as const,
       control_key: "resume",
       form_review_fingerprint: formReview,
@@ -295,7 +359,7 @@ describe("Reviewed Greenhouse native launch boundary", () => {
   it("rejects malformed or over-broad renderer form action inputs before backend review", async () => {
     const base = {
       application_id: "app-1",
-      run_id: "run-1",
+      run_id: "6f3cf568-ec3b-4d8c-bccb-49ca1db4bb35",
       action: "REVIEW_NAVIGATION",
       control_key: "next",
       form_review_fingerprint: formReview,

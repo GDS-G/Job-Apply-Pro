@@ -1,4 +1,4 @@
-﻿import "@testing-library/jest-dom/vitest";
+import "@testing-library/jest-dom/vitest";
 
 import type { DesktopBridge } from "@job-apply-pro/contracts";
 
@@ -6,6 +6,95 @@ const bridge: DesktopBridge = {
   platform: "win32",
   versions: { electron: "test", chrome: "test", node: "test" },
   workbench: {
+    listRecurringPreparations: async () => [],
+    prepareRecurringListing: async () => {
+      throw new Error("Not configured");
+    },
+    listRecurringSearches: async () => [],
+    reviewRecurringSearch: async () => null,
+    controlRecurringSearch: async () => null,
+    listRecurringSearchOccurrences: async () => [],
+    cancelRecurringSearchReview: async () => undefined,
+
+    reviewAndOpenProviderSetup: async () => null,
+    listProviderSetupSessions: async () => [],
+    closeProviderSetup: async () => {
+      throw new Error("No provider setup fixture");
+    },
+    cancelProviderSetupReview: async () => undefined,
+    listSearchExecutions: async () => [],
+    reviewAndOpenSearch: async () => null,
+    reviewAndCaptureSearch: async () => null,
+    closeSearchExecution: async () => {
+      throw new Error("No search execution fixture");
+    },
+    cancelSearchExecutionReview: async () => undefined,
+
+    getRuntimeCapabilities: async () => ({
+      active: {
+        browser_enabled: false,
+        field_execution_enabled: false,
+        submission_review_enabled: false,
+        providers: [],
+      },
+      saved: {
+        schema_version: 1,
+        revision: 0,
+        capabilities: {
+          browser_enabled: false,
+          field_execution_enabled: false,
+          submission_review_enabled: false,
+          providers: [],
+        },
+      },
+      restart_required: false,
+    }),
+    saveRuntimeCapabilitiesReviewed: async () => null,
+    cancelRuntimeCapabilityReview: async () => {},
+    reviewCapturedSearch: async () => {
+      throw new Error("No captured search fixture");
+    },
+    getSearchConfiguration: async () => ({
+      bindings: [],
+      policies: [],
+      execution_available: false,
+    }),
+    saveAccountBinding: async () => null,
+    saveSearchPolicy: async () => null,
+    cancelSearchConfigurationReview: async () => undefined,
+    listApplicationAuthorities: async () => [],
+    listApplicationAuthoritySteps: async () => [],
+    approveApplicationAuthorityReviewed: async () => null,
+    runApplicationAuthorityReviewed: async () => null,
+    revokeApplicationAuthorityReviewed: async () => null,
+    cancelApplicationAuthorityReview: async () => {},
+    reviewAndExecuteEmployerStep: async () => null,
+    cancelEmployerStepReview: async () => {},
+    getEmployerHandoffState: async (applicationId) => ({
+      application_id: applicationId,
+      admissions: [],
+      bindings: [],
+      read_only: true,
+    }),
+    reviewAndOpenEmployer: async () => null,
+    reviewAndBindEmployer: async () => null,
+    reviewAndRevokeEmployer: async () => null,
+    getRecurringConfiguration: async () => ({
+      execution_available: false,
+      execution_mode: "OFFLINE_ONLY",
+      schedules: [],
+      budget: null,
+      summaries: [],
+    }),
+    saveRecurringSchedule: async (_profileId, command) => ({
+      policy: command.policy,
+      revision: command.expected_revision + 1,
+    }),
+    saveRecurringBudget: async (profileId, command) => ({
+      profile_id: profileId,
+      revision: command.expected_revision + 1,
+      max_dispatches_per_utc_day: command.max_dispatches_per_utc_day,
+    }),
     getStatus: async () => ({
       state: "ready",
       message: "Encrypted local backend connected.",
@@ -27,6 +116,21 @@ const bridge: DesktopBridge = {
       throw new Error("Not implemented in this test.");
     },
     approveJobResume: async () => null,
+    previewFinalSubmissionReviewed: async () => {
+      throw new Error("Not implemented in this test.");
+    },
+    submitFinalApplicationReviewed: async () => null,
+    listFinalSubmissions: async () => [],
+    reconcileFinalSubmission: async () => {
+      throw new Error("Not implemented in this test.");
+    },
+    cancelFinalSubmissionReview: async () => null,
+    listScheduledApplications: async () => [],
+    approveScheduledApplication: async () => null,
+    revokeScheduledApplication: async () => null,
+    cancelScheduledApplicationReview: async () => {},
+    reviewSavedBoardLaunch: async () => null,
+    cancelSavedBoardLaunchReview: async () => {},
     previewGreenhouseApplicationLaunch: async () => {
       throw new Error("Not implemented in this test.");
     },
@@ -107,6 +211,7 @@ const bridge: DesktopBridge = {
       throw new Error("Not implemented in this test.");
     },
     generateTailoredDocument: async () => null,
+    listCandidates: async () => [],
     createCandidate: async () => {
       throw new Error("Not implemented in this test.");
     },
@@ -124,6 +229,29 @@ const bridge: DesktopBridge = {
     confirmReferencePortal: async () => {
       throw new Error("Not implemented in this test.");
     },
+    previewApplicationRoute: async () => {
+      throw new Error("Not implemented in this test.");
+    },
+    previewFullApplication: async () => {
+      throw new Error("Not implemented in this test.");
+    },
+    reviewBoardAssessment: async () => {
+      throw new Error("Not implemented in this test.");
+    },
+    getScheduledStepPolling: async () => ({
+      enabled: false,
+      revision: 1,
+      available: false,
+      requires_open_app: true,
+      final_submission_supported: false,
+      active_step_count: 0,
+      last_error: null,
+    }),
+    setScheduledStepPolling: async () => null,
+    listScheduledStepGrants: async () => [],
+    listScheduledStepReports: async () => [],
+    revokeScheduledStepGrant: async () => null,
+    runScheduledStepDue: async () => null,
     listSupervisedPortalRuns: async () => [],
     startSupervisedPortal: async () => {
       throw new Error("Not implemented in this test.");
@@ -132,6 +260,11 @@ const bridge: DesktopBridge = {
       throw new Error("Not implemented in this test.");
     },
     reviewLinkedInJobIdentity: async () => {
+      throw new Error("Not implemented in this test.");
+    },
+    reviewAndSaveBoardJob: async () => null,
+    reviewAndSaveLinkedInJob: async () => null,
+    reviewLinkedInJobPosting: async () => {
       throw new Error("Not implemented in this test.");
     },
     navigateSupervisedPortalLink: async () => null,

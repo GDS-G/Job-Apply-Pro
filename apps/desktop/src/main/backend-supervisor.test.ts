@@ -79,6 +79,64 @@ describe("owned backend lifecycle", () => {
     return children[1]!;
   }
 
+  it("pins reviewed startup capabilities and overrides inherited flags without live mutation", async () => {
+    const capabilities = {
+      browser_enabled: false,
+      field_execution_enabled: false,
+      submission_review_enabled: false,
+      providers: [],
+    };
+    vi.stubEnv("JAP_AUTOMATION_ENABLED", "true");
+    vi.stubEnv("JAP_SUPERVISED_PORTAL_ALLOWLIST", "LINKEDIN");
+    try {
+      supervisor = new BackendSupervisor({ ...options, capabilities });
+      capabilities.browser_enabled = true;
+      await ready();
+      for (const call of vi.mocked(spawn).mock.calls) {
+        expect(call[2]?.env).toMatchObject({
+          JAP_AUTOMATION_ENABLED: "false",
+          JAP_SUPERVISED_PORTAL_ENABLED: "false",
+          JAP_SUPERVISED_FIELD_EXECUTION_ENABLED: "false",
+          JAP_SUPERVISED_PORTAL_SUBMISSION_ENABLED: "false",
+          JAP_SUPERVISED_PORTAL_ALLOWLIST: "",
+          JAP_BROWSER_HEADLESS: "false",
+        });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("pins the bundled Chromium runtime instead of inherited developer paths", async () => {
+    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", "D:/untrusted-browser-cache");
+    try {
+      supervisor = new BackendSupervisor({
+        ...options,
+        browserRuntimePath: "C:/synthetic/resources/playwright-browsers",
+      });
+      await ready();
+      for (const call of vi.mocked(spawn).mock.calls) {
+        expect(call[2]?.env?.PLAYWRIGHT_BROWSERS_PATH).toBe(
+          "C:/synthetic/resources/playwright-browsers",
+        );
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("preserves the explicitly configured developer browser cache", async () => {
+    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", "C:/synthetic/developer-cache");
+    try {
+      await ready();
+      expect(
+        vi.mocked(spawn).mock.calls[1]?.[2]?.env?.PLAYWRIGHT_BROWSERS_PATH,
+      ).toBe("C:/synthetic/developer-cache");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("coalesces concurrent start, launches hidden, and waits for migration", async () => {
     const first = supervisor.start();
     expect(supervisor.start()).toBe(first);

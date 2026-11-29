@@ -17,6 +17,7 @@ from job_apply_pro.domain.portals import (
     SupervisedPortalStepEvidence,
 )
 from job_apply_pro.storage.models import (
+    ApplicationRow,
     SupervisedPortalRunRow,
     SupervisedPortalStepEvidenceRow,
 )
@@ -29,6 +30,14 @@ def _utc(value: datetime) -> datetime:
 class SupervisedPortalRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    def application_owned(self, workflow_id: str) -> bool:
+        return (
+            self._session.scalar(
+                select(ApplicationRow.id).where(ApplicationRow.workflow_id == workflow_id)
+            )
+            is not None
+        )
 
     def save(self, run: SupervisedPortalRunSnapshot) -> SupervisedPortalRunSnapshot:
         row = self._session.get(SupervisedPortalRunRow, run.id)

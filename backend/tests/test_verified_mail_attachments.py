@@ -504,7 +504,7 @@ def test_mail_claim_migration_roundtrip(tmp_path: Path, monkeypatch: pytest.Monk
     url = f"sqlite:///{(tmp_path / 'mail-migration.db').as_posix()}"
     monkeypatch.setenv("JAP_DATABASE_URL", url)
     get_settings.cache_clear()
-    config = Config("backend/alembic.ini")
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     try:
         migrations.upgrade(config, "head")
         migrations.upgrade(config, "head")

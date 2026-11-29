@@ -14,7 +14,7 @@ def test_migration_preserves_every_legacy_payload_audit_and_claim_without_rebind
     url = f"sqlite:///{(tmp_path / 'legacy-mail.db').as_posix()}"
     monkeypatch.setenv("JAP_DATABASE_URL", url)
     get_settings.cache_clear()
-    config = Config("backend/alembic.ini")
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     engine = create_engine(url)
     tables = [
         "communication_records",

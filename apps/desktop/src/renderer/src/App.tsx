@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { SearchConfigurationPanel } from "./SearchConfigurationPanel";
+import { ScheduledStepPanel } from "./ScheduledStepPanel";
+import { RecurringConfigurationPanel } from "./RecurringConfigurationPanel";
+import { RuntimeCapabilityPanel } from "./RuntimeCapabilityPanel";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -45,6 +49,7 @@ import type {
   CandidateDocumentImportInput,
   CandidateKnowledgeSnapshot,
   CandidateProfile,
+  CandidateSummary,
   ChallengeAnswerSuggestion,
   ChallengeSessionSnapshot,
   CommunicationRecord,
@@ -58,6 +63,7 @@ import type {
   IntegrationHealth,
   IntegrationProvider,
   LinkedInJobIdentityReview,
+  LinkedInJobPostingReview,
   OperationsDashboard,
   ProviderConfigurationStatus,
   PortalAdapterDefinition,
@@ -79,6 +85,8 @@ import {
 } from "./CalendarEventPanel";
 import { GreenhouseDiscoveryPanel } from "./GreenhouseDiscoveryPanel";
 import { JobReadinessPanel } from "./JobReadinessPanel";
+import { ApplicationPlanningPanel } from "./ApplicationPlanningPanel";
+import { LinkedInSavePanel } from "./LinkedInSavePanel";
 import { ApplicationWorkspaceGuide } from "./ApplicationWorkspaceGuide";
 
 const initialStatus: BackendRuntimeStatus = {
@@ -141,6 +149,8 @@ export function App() {
   >([]);
   const [linkedInJobIdentity, setLinkedInJobIdentity] =
     useState<LinkedInJobIdentityReview | null>(null);
+  const [linkedInJobPosting, setLinkedInJobPosting] =
+    useState<LinkedInJobPostingReview | null>(null);
   const [portalCatalog, setPortalCatalog] = useState<PortalAdapterDefinition[]>(
     [],
   );
@@ -173,9 +183,23 @@ export function App() {
   const [notificationStatus, setNotificationStatus] =
     useState<DesktopNotificationStatus | null>(null);
   const [diagnosticPath, setDiagnosticPath] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // undefined restores the initial workflow; null is a deliberate profile-only workspace.
+  const [selectedId, setSelectedId] = useState<string | null | undefined>(
+    undefined,
+  );
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
+  const [candidateSummaries, setCandidateSummaries] = useState<
+    CandidateSummary[]
+  >([]);
+  const [showProfileForm, setShowProfileForm] = useState(false);
+  const [stepCaptureRequired, setStepCaptureRequired] = useState<string[]>([]);
+  const stepInFlight = useRef(false);
+  const stepScope = useRef({ key: "", revision: 0 });
+  const activeProfileId = useRef<string | null>(null);
+  const refreshContextEpoch = useRef(0);
+  const refreshRequestSequence = useRef(0);
+  const appliedRefreshSequence = useRef(0);
   const [knowledge, setKnowledge] = useState<CandidateKnowledgeSnapshot | null>(
     null,
   );
@@ -211,6 +235,7 @@ export function App() {
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [ingestionWarnings, setIngestionWarnings] = useState<string[]>([]);
   const [providerSyncMessage, setProviderSyncMessage] = useState<string | null>(
     null,
@@ -223,9 +248,27 @@ export function App() {
   >(null);
 
   const selected =
-    workflows.find((workflow) => workflow.workflow_id === selectedId) ??
-    workflows[0] ??
-    null;
+    workflows.find((workflow) => workflow.workflow_id === selectedId) ?? null;
+  const availableProfiles = useMemo(() => {
+    const summaries = new Map(
+      candidateSummaries.map((item) => [item.id, item]),
+    );
+    for (const workflow of workflows) {
+      if (!summaries.has(workflow.profile_id)) {
+        summaries.set(workflow.profile_id, {
+          id: workflow.profile_id,
+          display_name: workflow.candidate_display_name,
+        });
+      }
+    }
+    if (profile && !summaries.has(profile.id)) {
+      summaries.set(profile.id, {
+        id: profile.id,
+        display_name: profile.display_name,
+      });
+    }
+    return [...summaries.values()];
+  }, [candidateSummaries, profile, workflows]);
   const calendarWriteProviders = useMemo(
     () =>
       eligibleCalendarWriteProviders(integrationHealth, providerConfiguration),
@@ -233,9 +276,12 @@ export function App() {
   );
 
   const refreshWorkflows = useCallback(async () => {
+    const epoch = refreshContextEpoch.current;
+    const sequence = ++refreshRequestSequence.current;
     try {
       const [
         items,
+        candidates,
         sessions,
         profiles,
         runs,
@@ -254,6 +300,7 @@ export function App() {
         desktopNotifications,
       ] = await Promise.all([
         window.jobApplyPro.workbench.listWorkflows(),
+        window.jobApplyPro.workbench.listCandidates(),
         window.jobApplyPro.workbench.listBrowserSessions(),
         window.jobApplyPro.workbench.listBrowserProfiles(),
         window.jobApplyPro.workbench.listPortalRuns(),
@@ -271,7 +318,15 @@ export function App() {
         window.jobApplyPro.workbench.getUpdateStatus(),
         window.jobApplyPro.workbench.getDesktopNotificationStatus(),
       ]);
+      if (
+        epoch !== refreshContextEpoch.current ||
+        sequence <= appliedRefreshSequence.current
+      ) {
+        return;
+      }
+      appliedRefreshSequence.current = sequence;
       setWorkflows(items);
+      setCandidateSummaries(candidates);
       setBrowserSessions(sessions);
       setBrowserProfiles(profiles);
       setPortalRuns(runs);
@@ -289,13 +344,21 @@ export function App() {
       setUpdateStatus(desktopUpdate);
       setNotificationStatus(desktopNotifications);
       const first = items[0];
-      if (first) {
-        setSelectedId((current) => current ?? first.workflow_id);
-        setProfileId((current) => current ?? first.profile_id);
-      }
-      setError(null);
+      setSelectedId((current) =>
+        current === undefined ? (first?.workflow_id ?? null) : current,
+      );
+      setProfileId(
+        (current) => current ?? first?.profile_id ?? candidates[0]?.id ?? null,
+      );
+      setRefreshError(null);
     } catch (caught) {
-      setError(readableError(caught));
+      if (
+        epoch === refreshContextEpoch.current &&
+        sequence > appliedRefreshSequence.current
+      ) {
+        appliedRefreshSequence.current = sequence;
+        setRefreshError(readableError(caught));
+      }
     }
   }, []);
 
@@ -463,9 +526,11 @@ export function App() {
         await window.jobApplyPro.workbench.getCandidateKnowledge(
           targetProfileId,
         );
-      setKnowledge(snapshot);
+      if (activeProfileId.current === targetProfileId) setKnowledge(snapshot);
     } catch (caught) {
-      setError(readableError(caught));
+      if (activeProfileId.current === targetProfileId) {
+        setError(readableError(caught));
+      }
     }
   }, []);
 
@@ -560,10 +625,28 @@ export function App() {
   }, [refreshWorkflows, status.state]);
 
   useEffect(() => {
-    if (status.state === "ready" && profileId && !selected) {
-      void refreshKnowledge(profileId);
-    }
-  }, [profileId, refreshKnowledge, selected, status.state]);
+    activeProfileId.current = profileId;
+  }, [profileId]);
+
+  useEffect(() => {
+    if (status.state !== "ready" || !profileId || selected) return;
+    let active = true;
+    void window.jobApplyPro.workbench
+      .getCandidateKnowledge(profileId)
+      .then((snapshot) => {
+        if (active && activeProfileId.current === profileId) {
+          setKnowledge(snapshot);
+        }
+      })
+      .catch((caught: unknown) => {
+        if (active && activeProfileId.current === profileId) {
+          setError(readableError(caught));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [profileId, selected, status.state]);
 
   useEffect(() => {
     if (status.state !== "ready" || !selected) return;
@@ -572,6 +655,7 @@ export function App() {
     const selectedApplicationId = selected.application_id;
     const selectedProfileId = selected.profile_id;
 
+    activeProfileId.current = selectedProfileId;
     setProfileId(selectedProfileId);
     setProfile((current) =>
       current?.id === selectedProfileId ? current : null,
@@ -581,6 +665,7 @@ export function App() {
     );
     setAnswerApplicationId(selectedApplicationId);
     setApplicationAnswers([]);
+    setAnswerHistory({});
     setFieldBindings([]);
     setFieldExecutions([]);
     setFieldCoverage(null);
@@ -588,6 +673,10 @@ export function App() {
     setDetectedControlKey("");
     setTailoredDocument(null);
     setDocumentSelection(null);
+    setLinkedInJobIdentity(null);
+    setLinkedInJobPosting(null);
+    setChallengeSuggestions([]);
+    setIngestionWarnings([]);
     setError(null);
 
     void Promise.all([
@@ -649,6 +738,46 @@ export function App() {
     ];
   }, [browserSessions, communicationSummary, knowledge, workflows]);
 
+  function selectCandidateProfile(nextProfileId: string) {
+    if (busy || !availableProfiles.some((item) => item.id === nextProfileId)) {
+      return;
+    }
+    clearCandidateContext(
+      nextProfileId,
+      workflows.find((item) => item.profile_id === nextProfileId)
+        ?.workflow_id ?? null,
+    );
+    setShowProfileForm(false);
+  }
+
+  function clearCandidateContext(
+    nextProfileId: string,
+    nextWorkflowId: string | null,
+  ) {
+    refreshContextEpoch.current += 1;
+    activeProfileId.current = nextProfileId;
+    setProfileId(nextProfileId);
+    setProfile((current) => (current?.id === nextProfileId ? current : null));
+    setSelectedId(nextWorkflowId);
+    setKnowledge(null);
+    setAnswerApplicationId(null);
+    setAnswerHistory({});
+    setApplicationAnswers([]);
+    setFieldBindings([]);
+    setFieldExecutions([]);
+    setFieldCoverage(null);
+    setFieldBindingPreview(null);
+    setDetectedControlKey("");
+    setTailoredDocument(null);
+    setDocumentSelection(null);
+    setLinkedInJobIdentity(null);
+    setLinkedInJobPosting(null);
+    setChallengeSuggestions([]);
+    setIngestionWarnings([]);
+    setError(null);
+    setRefreshError(null);
+  }
+
   async function createProfile(form: FormData) {
     setBusy(true);
     setError(null);
@@ -660,8 +789,13 @@ export function App() {
           email: String(form.get("email")),
         },
       });
+      setCandidateSummaries((current) => [
+        { id: created.id, display_name: created.display_name },
+        ...current.filter((item) => item.id !== created.id),
+      ]);
+      clearCandidateContext(created.id, null);
       setProfile(created);
-      setProfileId(created.id);
+      setShowProfileForm(false);
     } catch (caught) {
       setError(readableError(caught));
     } finally {
@@ -1362,34 +1496,68 @@ export function App() {
   }
 
   async function executeApplicationField(binding: ApplicationFieldBinding) {
-    if (!latestSupervisedRun) return;
+    if (
+      !latestSupervisedRun ||
+      !selected ||
+      binding.application_id !== selected.application_id ||
+      latestSupervisedRun.workflow_id !== selected.workflow_id ||
+      stepInFlight.current
+    )
+      return;
+    const run = latestSupervisedRun;
+    if (stepCaptureRequired.includes(run.id)) {
+      setError(
+        "Capture the current step before reviewing another application action.",
+      );
+      return;
+    }
+    const scope = stepScope.current.revision;
+    stepInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
       const execution =
         await window.jobApplyPro.workbench.executeApplicationField(
-          latestSupervisedRun.id,
+          run.id,
           binding.id,
-          latestSupervisedRun.page_fingerprint,
-          latestSupervisedRun.portal === "GREENHOUSE"
-            ? (latestSupervisedRun.greenhouse_form?.review_fingerprint ?? null)
+          run.page_fingerprint,
+          run.portal === "GREENHOUSE"
+            ? (run.greenhouse_form?.review_fingerprint ?? null)
             : null,
+          binding.application_id,
+          binding.control_key,
         );
-      if (execution) {
-        setFieldExecutions((current) => [execution, ...current]);
-        const refreshed =
-          await window.jobApplyPro.workbench.listSupervisedPortalRuns();
-        setSupervisedPortalRuns(refreshed);
-        setFieldCoverage(
-          await window.jobApplyPro.workbench.reviewApplicationFieldCoverage(
-            latestSupervisedRun.id,
-            binding.application_id,
-          ),
+      if (!execution) return;
+      setStepCaptureRequired((current) => [...new Set([...current, run.id])]);
+      if (stepScope.current.revision !== scope) return;
+      if (
+        execution.application_id !== binding.application_id ||
+        execution.binding_id !== binding.id ||
+        execution.supervised_run_id !== run.id ||
+        execution.browser_session_id !== run.browser_session_id ||
+        execution.control_key !== binding.control_key ||
+        execution.page_fingerprint_before !== run.page_fingerprint
+      )
+        throw new Error(
+          "The field result did not match this application. Do not retry; capture current evidence.",
         );
-      }
+      setFieldExecutions((current) => [execution, ...current]);
+      setFieldCoverage(null);
+      setFieldBindingPreview(null);
+      const refreshed =
+        await window.jobApplyPro.workbench.listSupervisedPortalRuns();
+      if (stepScope.current.revision !== scope) return;
+      setSupervisedPortalRuns(refreshed);
+      setError(
+        execution.verified
+          ? "Reviewed field verified. Capture the current step and review a new plan before another action."
+          : "Field outcome is not verified. Do not retry; capture current evidence before another action.",
+      );
     } catch (caught) {
-      setError(readableError(caught));
+      setStepCaptureRequired((current) => [...new Set([...current, run.id])]);
+      if (stepScope.current.revision === scope) setError(readableError(caught));
     } finally {
+      stepInFlight.current = false;
       setBusy(false);
     }
   }
@@ -1565,10 +1733,20 @@ export function App() {
           run.id,
           run.page_fingerprint,
         );
+      if (
+        updated.id !== run.id ||
+        updated.browser_session_id !== run.browser_session_id ||
+        updated.workflow_id !== run.workflow_id
+      )
+        throw new Error("The capture did not match this run.");
+      setStepCaptureRequired((current) =>
+        current.filter((id) => id !== run.id),
+      );
       setSupervisedPortalRuns((current) =>
         current.map((item) => (item.id === updated.id ? updated : item)),
       );
       setLinkedInJobIdentity(null);
+      setLinkedInJobPosting(null);
       await refreshWorkflows();
     } catch (caught) {
       setError(readableError(caught));
@@ -1595,6 +1773,31 @@ export function App() {
       setLinkedInJobIdentity(review);
     } catch (caught) {
       setLinkedInJobIdentity(null);
+      setError(readableError(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reviewLinkedInJobPosting(run: SupervisedPortalRunSnapshot) {
+    setBusy(true);
+    setError(null);
+    setLinkedInJobPosting(null);
+    try {
+      const review =
+        await window.jobApplyPro.workbench.reviewLinkedInJobPosting(run.id);
+      if (
+        review.run_id !== run.id ||
+        review.browser_session_id !== run.browser_session_id ||
+        review.page_fingerprint !== run.page_fingerprint ||
+        review.source_url !== run.current_url
+      ) {
+        throw new Error(
+          "LinkedIn job posting review did not match the selected captured page.",
+        );
+      }
+      setLinkedInJobPosting(review);
+    } catch (caught) {
       setError(readableError(caught));
     } finally {
       setBusy(false);
@@ -1642,6 +1845,15 @@ export function App() {
       );
       return;
     }
+    if (stepInFlight.current) return;
+    if (stepCaptureRequired.includes(run.id)) {
+      setError(
+        "Capture the current step before reviewing another application action.",
+      );
+      return;
+    }
+    const scope = stepScope.current.revision;
+    stepInFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -1654,14 +1866,31 @@ export function App() {
           form_review_fingerprint: run.greenhouse_form.review_fingerprint,
         });
       if (updated) {
+        setStepCaptureRequired((current) => [...new Set([...current, run.id])]);
+        if (stepScope.current.revision !== scope) return;
+        if (
+          updated.id !== run.id ||
+          updated.browser_session_id !== run.browser_session_id ||
+          updated.workflow_id !== run.workflow_id ||
+          updated.portal !== "GREENHOUSE"
+        )
+          throw new Error(
+            "The form result did not match this application. Do not retry; capture current evidence.",
+          );
+        setFieldCoverage(null);
+        setFieldBindingPreview(null);
         setSupervisedPortalRuns((current) =>
           current.map((item) => (item.id === updated.id ? updated : item)),
         );
-        await refreshWorkflows();
+        setError(
+          "Step completed. Capture the current step and review a new plan before another action.",
+        );
       }
     } catch (caught) {
-      setError(readableError(caught));
+      setStepCaptureRequired((current) => [...new Set([...current, run.id])]);
+      if (stepScope.current.revision === scope) setError(readableError(caught));
     } finally {
+      stepInFlight.current = false;
       setBusy(false);
     }
   }
@@ -1850,6 +2079,20 @@ export function App() {
     supervisedPortalRuns.find(
       (run) => run.workflow_id === selected?.workflow_id,
     ) ?? null;
+  const stepScopeKey = JSON.stringify([
+    selected?.profile_id,
+    selected?.workflow_id,
+    selected?.application_id,
+    latestSupervisedRun?.id,
+    latestSupervisedRun?.browser_session_id,
+    latestSupervisedRun?.page_fingerprint,
+    latestSupervisedRun?.current_url,
+  ]);
+  if (stepScope.current.key !== stepScopeKey)
+    stepScope.current = {
+      key: stepScopeKey,
+      revision: stepScope.current.revision + 1,
+    };
   const activeChallenge =
     challengeSessions.find(
       (item) => item.workflow_id === selected?.workflow_id,
@@ -1885,7 +2128,15 @@ export function App() {
             <ListChecks size={18} /> <span>Workflow queue</span>{" "}
             <b>{workflows.length}</b>
           </button>
-          <button className="nav-item" type="button">
+          <button
+            className="nav-item"
+            type="button"
+            onClick={() => {
+              const panel = document.getElementById("candidate-profiles");
+              panel?.focus();
+              panel?.scrollIntoView?.({ block: "start" });
+            }}
+          >
             <UserRound size={18} /> <span>Candidate profiles</span>
           </button>
           <button className="nav-item" type="button">
@@ -1905,12 +2156,22 @@ export function App() {
               <ShieldCheck size={18} /> <strong>Supervised mode</strong>
             </div>
             <p>
-              Production application submission remains disabled. Provider
+              Final submission requires a separate native review. Provider
               writes require a configured, connected write scope and an exact
               native review fingerprint.
             </p>
           </div>
-          <button className="nav-item" type="button">
+          <button
+            className="nav-item"
+            type="button"
+            onClick={() => {
+              const panel = document.getElementById(
+                "runtime-capability-settings",
+              );
+              panel?.focus();
+              panel?.scrollIntoView?.({ block: "start" });
+            }}
+          >
             <Settings size={18} /> <span>Settings</span>
           </button>
         </div>
@@ -1933,9 +2194,7 @@ export function App() {
         <div className="workspace">
           <section className="hero-row">
             <div>
-              <span className="eyebrow">
-                Phase 12 · Production hardening and release readiness
-              </span>
+              <span className="eyebrow">Local-first application workspace</span>
               <h1>Supervised application workbench</h1>
               <p>{status.message}</p>
             </div>
@@ -1981,12 +2240,13 @@ export function App() {
               <Gauge size={20} />
             </span>
             <div>
-              <strong>Reviewed LinkedIn Job Identity v0.82.0-alpha.1</strong>
+              <strong>Saved-job launch and application review</strong>
               <p>
-                One exact captured LinkedIn job-detail page can expose its
-                canonical job ID and single visible H1 through a read-only
-                review. Changed pages, noncanonical URLs, ambiguous headings,
-                login, import, and provider actions remain blocked.
+                Saved-job launch, multi-page application runs, and scheduled
+                continuation use your reviewed job, account, resume, and
+                answers. Final submission has its own review. Live provider
+                validation is still pending; unknown fields and uncertain
+                outcomes stop the run.
               </p>
             </div>
             <span className="status-pill status-pill--safe">
@@ -1994,16 +2254,23 @@ export function App() {
             </span>
           </section>
 
-          {error ? (
+          {error || refreshError ? (
             <div className="error-banner" role="alert">
               <AlertTriangle size={17} />
               <div>
                 <strong>Action needs attention</strong>
                 <span>
-                  {error} Your saved workflow state was not discarded.
+                  {error ?? refreshError} Your saved workflow state was not
+                  discarded.
                 </span>
               </div>
-              <button onClick={() => setError(null)} type="button">
+              <button
+                onClick={() => {
+                  setError(null);
+                  setRefreshError(null);
+                }}
+                type="button"
+              >
                 Dismiss
               </button>
             </div>
@@ -2255,27 +2522,90 @@ export function App() {
               ) : null}
             </article>
 
-            <article className="panel setup-panel">
+            {profileId && status.state === "ready" && (
+              <>
+                <SearchConfigurationPanel
+                  key={`search-${profileId}`}
+                  profileId={profileId}
+                  onSelectWorkflow={(workflowId) => {
+                    setSelectedId(workflowId);
+                    void refreshWorkflows();
+                  }}
+                />
+                <RecurringConfigurationPanel
+                  key={profileId}
+                  profileId={profileId}
+                />
+                <ScheduledStepPanel
+                  profileId={profileId}
+                  onCaptureRequired={(runId) => {
+                    setStepCaptureRequired((current) => [
+                      ...new Set([...current, runId]),
+                    ]);
+                    void refreshWorkflows();
+                  }}
+                />
+              </>
+            )}
+            <article
+              className="panel setup-panel"
+              id="candidate-profiles"
+              tabIndex={-1}
+              aria-label="Candidate profiles"
+            >
               <div className="panel__header">
                 <div>
-                  <h2>
-                    {profileId
-                      ? "Start a mock workflow"
-                      : "Create secure profile"}
-                  </h2>
+                  <h2>Candidate profiles</h2>
                   <p>
-                    {profileId
-                      ? "No external portal will be contacted"
-                      : "Contact data is encrypted before storage"}
+                    Choose a saved candidate or create a separate encrypted
+                    profile.
                   </p>
                 </div>
                 <ShieldCheck size={19} />
               </div>
-              {profileId ? (
+              {availableProfiles.length > 0 ? (
+                <div className="workbench-form">
+                  <label htmlFor="candidate-profile-picker">
+                    Active candidate profile
+                  </label>
+                  <select
+                    id="candidate-profile-picker"
+                    value={profileId ?? ""}
+                    disabled={
+                      busy || showProfileForm || status.state !== "ready"
+                    }
+                    onChange={(event) =>
+                      selectCandidateProfile(event.target.value)
+                    }
+                  >
+                    <option value="" disabled>
+                      Choose a profile
+                    </option>
+                    {availableProfiles.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.display_name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={
+                      busy || showProfileForm || status.state !== "ready"
+                    }
+                    onClick={() => setShowProfileForm(true)}
+                  >
+                    New candidate profile
+                  </button>
+                </div>
+              ) : null}
+              {profileId && !showProfileForm ? (
                 <form
+                  key="mock-workflow"
                   action={(form) => void startWorkflow(form)}
                   className="workbench-form"
                 >
+                  <h3>Start a mock workflow</h3>
+                  <p>No external portal will be contacted.</p>
                   <label>
                     Employer
                     <input
@@ -2298,6 +2628,8 @@ export function App() {
                     <UserRound size={16} />
                     <span>
                       {profile?.display_name ??
+                        availableProfiles.find((item) => item.id === profileId)
+                          ?.display_name ??
                         selected?.candidate_display_name ??
                         "Recovered profile"}
                     </span>
@@ -2312,14 +2644,17 @@ export function App() {
                 </form>
               ) : (
                 <form
+                  key="create-candidate"
                   action={(form) => void createProfile(form)}
                   className="workbench-form"
                 >
+                  <h3>Create secure profile</h3>
+                  <p>Contact data is encrypted before storage.</p>
                   <label>
                     Profile label
                     <input
                       name="display_name"
-                      defaultValue="Primary profile"
+                      defaultValue={profileId ? "" : "Primary profile"}
                       required
                       maxLength={200}
                     />
@@ -2350,6 +2685,15 @@ export function App() {
                   >
                     <ShieldCheck size={16} /> Create encrypted profile
                   </button>
+                  {profileId ? (
+                    <button
+                      disabled={busy}
+                      type="button"
+                      onClick={() => setShowProfileForm(false)}
+                    >
+                      Cancel new profile
+                    </button>
+                  ) : null}
                 </form>
               )}
             </article>
@@ -3770,7 +4114,9 @@ export function App() {
             </div>
             <div className="panel__header panel__header--subsection">
               <div>
-                <h3>Supervised live portal session</h3>
+                <h3 id="supervised-posting-review" tabIndex={-1}>
+                  Supervised live portal session
+                </h3>
                 <p>
                   Visible browser, exact-origin allowlist, manual challenges,
                   and fingerprint-bound final confirmation
@@ -3925,7 +4271,83 @@ export function App() {
                         >
                           <Search size={14} /> Review job identity
                         </button>
+                        <button
+                          className="button button--secondary"
+                          disabled={busy}
+                          onClick={() =>
+                            void reviewLinkedInJobPosting(latestSupervisedRun)
+                          }
+                          type="button"
+                        >
+                          <Search size={14} /> Review job posting
+                        </button>
+                        {linkedInJobPosting?.run_id ===
+                          latestSupervisedRun.id &&
+                        linkedInJobPosting.browser_session_id ===
+                          latestSupervisedRun.browser_session_id &&
+                        linkedInJobPosting.source_url ===
+                          latestSupervisedRun.current_url &&
+                        linkedInJobPosting.page_fingerprint ===
+                          latestSupervisedRun.page_fingerprint ? (
+                          <section aria-label="Reviewed LinkedIn job posting">
+                            <strong>{linkedInJobPosting.title}</strong>
+                            <p>{linkedInJobPosting.employer}</p>
+                            {linkedInJobPosting.location ? (
+                              <p>{linkedInJobPosting.location}</p>
+                            ) : null}
+                            <p style={{ whiteSpace: "pre-wrap" }}>
+                              {linkedInJobPosting.description}
+                            </p>
+                            <small>{linkedInJobPosting.notice}</small>
+                            {selected &&
+                            selected.workflow_id ===
+                              latestSupervisedRun.workflow_id ? (
+                              <LinkedInSavePanel
+                                review={linkedInJobPosting}
+                                run={latestSupervisedRun}
+                                workflow={selected}
+                                disabled={busy || status.state !== "ready"}
+                                onImported={(workflow) => {
+                                  setWorkflows((current) => [
+                                    workflow,
+                                    ...current.filter(
+                                      (item) =>
+                                        item.workflow_id !==
+                                        workflow.workflow_id,
+                                    ),
+                                  ]);
+                                  setSelectedId(workflow.workflow_id);
+                                }}
+                              />
+                            ) : null}
+                          </section>
+                        ) : null}
                       </article>
+                    ) : null}
+                    {stepCaptureRequired.includes(latestSupervisedRun.id) ? (
+                      <p role="status">
+                        Capture the current step before another reviewed field,
+                        upload or navigation action. Do not retry an uncertain
+                        action.
+                      </p>
+                    ) : null}
+                    {selected &&
+                    selected.workflow_id === latestSupervisedRun.workflow_id ? (
+                      <ApplicationPlanningPanel
+                        run={latestSupervisedRun}
+                        workflow={selected}
+                        disabled={busy || status.state !== "ready"}
+                        onImported={(workflow) => {
+                          setWorkflows((current) => [
+                            workflow,
+                            ...current.filter(
+                              (item) =>
+                                item.workflow_id !== workflow.workflow_id,
+                            ),
+                          ]);
+                          setSelectedId(workflow.workflow_id);
+                        }}
+                      />
                     ) : null}
                     {latestSupervisedRun.reviewed_links?.length ? (
                       <article className="answer-entry field-binding-preview">
@@ -4937,6 +5359,7 @@ export function App() {
             />
           </section>
 
+          <RuntimeCapabilityPanel />
           <section className="panel timeline-panel">
             <div className="panel__header">
               <div>

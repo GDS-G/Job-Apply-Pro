@@ -1,8 +1,16 @@
+import { FinalSubmissionPanel } from "./FinalSubmissionPanel";
+import { ScheduledApplicationPanel } from "./ScheduledApplicationPanel";
+import { SavedBoardLaunchPanel } from "./SavedBoardLaunchPanel";
+import { ApplicationAuthorityPanel } from "./ApplicationAuthorityPanel";
+import { EmployerHandoffPanel } from "./EmployerHandoffPanel";
 import { useEffect, useRef, useState } from "react";
 import type {
   DocumentSelectionRequest,
   FindingStatus,
   GreenhouseApplicationLaunchPreview,
+  GreenhouseJobReview,
+  LinkedInSavedJobReview,
+  BoardSavedJobReview,
   JobReadinessSnapshot,
   QualificationPreview,
   QualificationRequest,
@@ -22,6 +30,62 @@ type Pending =
   | "approval"
   | "launch-preview"
   | "launch";
+
+function isGreenhouseSavedSource(
+  source: JobReadinessSnapshot["source"],
+): source is GreenhouseJobReview {
+  if (!source || typeof source !== "object" || "source_kind" in source)
+    return false;
+  return [
+    "board_token",
+    "posting_id",
+    "api_url",
+    "reported_url",
+    "fetched_at",
+    "normalizer_version",
+    "description",
+  ].every(
+    (key) =>
+      typeof (source as unknown as Record<string, unknown>)[key] === "string",
+  );
+}
+function isBoardSavedSource(
+  source: JobReadinessSnapshot["source"],
+): source is LinkedInSavedJobReview | BoardSavedJobReview {
+  return (
+    !!source &&
+    typeof source === "object" &&
+    "source_kind" in source &&
+    [
+      "linkedin-reviewed",
+      "indeed-reviewed",
+      "dice-reviewed",
+      "careerbuilder-reviewed",
+      "monster-reviewed",
+      "glassdoor-reviewed",
+      "ziprecruiter-reviewed",
+    ].includes(source.source_kind) &&
+    !!source.capture &&
+    typeof source.capture === "object" &&
+    typeof source.capture.captured_at === "string" &&
+    typeof source.description === "string" &&
+    typeof source.source_url === "string" &&
+    typeof source.normalizer_version === "string"
+  );
+}
+
+function sourceName(kind: string): string {
+  const names: Record<string, string> = {
+    "linkedin-reviewed": "LinkedIn",
+    "indeed-reviewed": "Indeed",
+    "dice-reviewed": "Dice",
+    "careerbuilder-reviewed": "CareerBuilder",
+    "monster-reviewed": "Monster",
+    "glassdoor-reviewed": "Glassdoor",
+    "ziprecruiter-reviewed": "ZipRecruiter",
+  };
+  return names[kind] ?? "Unknown board";
+}
 
 export function JobReadinessPanel({
   backendReady,
@@ -99,6 +163,13 @@ export function JobReadinessPanel({
       value.profile_id !== profileId
     )
       throw new Error("The saved job does not match the selected application.");
+    if (
+      (value.supported || value.source !== null) &&
+      !isGreenhouseSavedSource(value.source) &&
+      !isBoardSavedSource(value.source)
+    ) {
+      throw new Error("The saved job source is unsupported or incomplete.");
+    }
     setSnapshot(value);
     setRequirementsDirty(false);
     setFindingsDirty(false);
@@ -269,7 +340,12 @@ export function JobReadinessPanel({
   }
 
   function previewGreenhouseLaunch() {
-    if (!snapshot || snapshot.status !== "READY") return;
+    if (
+      !snapshot ||
+      snapshot.status !== "READY" ||
+      !isGreenhouseSavedSource(snapshot.source)
+    )
+      return;
     setLaunchPreview(null);
     void run(
       "launch-preview",
@@ -290,7 +366,13 @@ export function JobReadinessPanel({
   }
 
   function startGreenhouseLaunch() {
-    if (!launchPreview) return;
+    if (
+      !launchPreview ||
+      !snapshot ||
+      !isGreenhouseSavedSource(snapshot.source) ||
+      launchPreview.application_id !== snapshot.application_id
+    )
+      return;
     void run(
       "launch",
       () =>
@@ -366,8 +448,8 @@ export function JobReadinessPanel({
         Load saved job evidence
       </button>
       <p>
-        No live job-board request, browser action, or provider call is made by
-        this panel.
+        Loading saved evidence makes no live job-board request. Browser launch
+        and employer binding use separate native reviews.
       </p>
       {error && (
         <p role="alert" className="error-banner">
@@ -392,12 +474,25 @@ export function JobReadinessPanel({
               <h3>
                 {snapshot.source.title} at {snapshot.source.employer}
               </h3>
-              <p>Saved public source: {snapshot.source.api_url}</p>
-              <p>Reported posting URL: {snapshot.source.reported_url}</p>
-              <p>
-                Fetched: {snapshot.source.fetched_at} · Normalizer:{" "}
-                {snapshot.source.normalizer_version}
-              </p>
+              {isBoardSavedSource(snapshot.source) ? (
+                <>
+                  <p>
+                    Saved {sourceName(snapshot.source.source_kind)} source:{" "}
+                    {snapshot.source.source_url}
+                  </p>
+                  <p>Captured: {snapshot.source.capture.captured_at}</p>
+                  <p>Normalizer: {snapshot.source.normalizer_version}</p>
+                </>
+              ) : (
+                <>
+                  <p>Saved public source: {snapshot.source.api_url}</p>
+                  <p>Reported posting URL: {snapshot.source.reported_url}</p>
+                  <p>
+                    Fetched: {snapshot.source.fetched_at} · Normalizer:{" "}
+                    {snapshot.source.normalizer_version}
+                  </p>
+                </>
+              )}
               <p>
                 Saved source fingerprint:{" "}
                 <code>{snapshot.source_fingerprint}</code>
@@ -756,6 +851,32 @@ export function JobReadinessPanel({
                   )}
                 </article>
               )}
+              <ScheduledApplicationPanel
+                snapshot={snapshot}
+                disabled={!backendReady || pending !== null}
+              />
+              <FinalSubmissionPanel
+                snapshot={snapshot}
+                disabled={!backendReady || pending !== null}
+              />
+              <ApplicationAuthorityPanel
+                snapshot={snapshot}
+                disabled={!backendReady || pending !== null}
+              />
+              {isBoardSavedSource(snapshot.source) && (
+                <SavedBoardLaunchPanel
+                  snapshot={snapshot}
+                  disabled={!backendReady || pending !== null}
+                  {...(onPortalStarted ? { onPortalStarted } : {})}
+                />
+              )}
+              {isBoardSavedSource(snapshot.source) && (
+                <EmployerHandoffPanel
+                  snapshot={snapshot}
+                  disabled={!backendReady || pending !== null}
+                  {...(onPortalStarted ? { onPortalStarted } : {})}
+                />
+              )}
               {snapshot.selection_review && (
                 <p>
                   Saved resume choice: immutable version{" "}
@@ -764,50 +885,53 @@ export function JobReadinessPanel({
                   upload or application submission.
                 </p>
               )}
-              {snapshot.status === "READY" && (
-                <article className="answer-entry">
-                  <h3>4. Open the reviewed Greenhouse application</h3>
-                  <p>
-                    The backend will recheck the saved posting, eligibility
-                    reviews, and immutable resume before it derives the exact
-                    Greenhouse URL and origin.
-                  </p>
-                  <button
-                    className="button button--secondary"
-                    type="button"
-                    disabled={!!pending}
-                    onClick={previewGreenhouseLaunch}
-                  >
-                    Review Greenhouse launch
-                  </button>
-                  {launchPreview && (
-                    <div>
-                      <p>
-                        {launchPreview.title} at {launchPreview.employer}
-                      </p>
-                      <p>Exact start URL: {launchPreview.start_url}</p>
-                      <p>Exact allowed origin: {launchPreview.start_origin}</p>
-                      <p>
-                        Immutable resume version:{" "}
-                        {launchPreview.selected_document_version_id}
-                      </p>
-                      <p>
-                        Launch review fingerprint:{" "}
-                        <code>{launchPreview.review_fingerprint}</code>
-                      </p>
-                      <p>{launchPreview.notice}</p>
-                      <button
-                        className="button button--primary"
-                        type="button"
-                        disabled={!!pending}
-                        onClick={startGreenhouseLaunch}
-                      >
-                        Open reviewed Greenhouse application
-                      </button>
-                    </div>
-                  )}
-                </article>
-              )}
+              {snapshot.status === "READY" &&
+                isGreenhouseSavedSource(snapshot.source) && (
+                  <article className="answer-entry">
+                    <h3>4. Open the reviewed Greenhouse application</h3>
+                    <p>
+                      The backend will recheck the saved posting, eligibility
+                      reviews, and immutable resume before it derives the exact
+                      Greenhouse URL and origin.
+                    </p>
+                    <button
+                      className="button button--secondary"
+                      type="button"
+                      disabled={!!pending}
+                      onClick={previewGreenhouseLaunch}
+                    >
+                      Review Greenhouse launch
+                    </button>
+                    {launchPreview && (
+                      <div>
+                        <p>
+                          {launchPreview.title} at {launchPreview.employer}
+                        </p>
+                        <p>Exact start URL: {launchPreview.start_url}</p>
+                        <p>
+                          Exact allowed origin: {launchPreview.start_origin}
+                        </p>
+                        <p>
+                          Immutable resume version:{" "}
+                          {launchPreview.selected_document_version_id}
+                        </p>
+                        <p>
+                          Launch review fingerprint:{" "}
+                          <code>{launchPreview.review_fingerprint}</code>
+                        </p>
+                        <p>{launchPreview.notice}</p>
+                        <button
+                          className="button button--primary"
+                          type="button"
+                          disabled={!!pending}
+                          onClick={startGreenhouseLaunch}
+                        >
+                          Open reviewed Greenhouse application
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                )}
             </>
           )}
         </>

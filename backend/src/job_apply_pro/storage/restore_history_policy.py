@@ -1,4 +1,4 @@
-"""Explicit schema-0029 forward-restore policy; never reflect an untrusted database.
+"""Explicit schema-0040 forward-restore policy; never reflect an untrusted database.
 
 Source control review is required to admit a new table, column or schema revision.
 The broad dependency set deliberately trades restore availability for preservation.
@@ -892,6 +892,404 @@ TABLES: dict[str, Table] = {
     ),
 }
 
+# Recurring policies are authority snapshots, while claims/reservations are
+# replay-prevention history. All are compiled rather than reflected descriptors.
+RECURRING_TABLES = frozenset(
+    {
+        "recurring_workflow_schedules",
+        "recurring_workflow_budgets",
+        "recurring_workflow_occurrences",
+        "recurring_workflow_reservations",
+    }
+)
+TABLES.update(
+    {
+        "recurring_workflow_schedules": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("policy_json", "json", False, 65_536),
+            ),
+            ("id",),
+            (("profile_id", "candidate_profiles", "id"),),
+        ),
+        "recurring_workflow_budgets": Table(
+            (
+                Column("profile_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("daily_cap", "integer", False),
+            ),
+            ("profile_id",),
+            (("profile_id", "candidate_profiles", "id"),),
+        ),
+        "recurring_workflow_occurrences": Table(
+            (
+                Column("id", "text", False, 64),
+                Column("schedule_id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("local_date", "date", False),
+                Column("schedule_revision", "integer", False),
+                Column("owner_token", "text", False, 36),
+                Column("occurrence_json", "json", False, 65_536),
+                Column("summary_json", "json", True, 65_536),
+            ),
+            ("id",),
+            (
+                ("schedule_id", "recurring_workflow_schedules", "id"),
+                ("profile_id", "candidate_profiles", "id"),
+            ),
+        ),
+        "recurring_workflow_reservations": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("occurrence_id", "text", False, 64),
+                Column("profile_id", "text", False, 36),
+                Column("canonical_identity", "text", False, 64),
+                Column("budget_day", "date", False),
+                Column("reserved_at", "datetime", False),
+            ),
+            ("id",),
+            (
+                ("occurrence_id", "recurring_workflow_occurrences", "id"),
+                ("profile_id", "candidate_profiles", "id"),
+            ),
+        ),
+    }
+)
+
+# One-use exact-step grants and their consumed/uncertain attempts are authority.
+SCHEDULED_STEP_TABLES = frozenset({"scheduled_step_grants", "scheduled_step_attempts"})
+TABLES.update(
+    {
+        "scheduled_step_grants": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("schedule_id", "text", False, 36),
+                Column("application_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("revoked", "boolean", False),
+                Column("grant_json", "json", False, 65_536),
+            ),
+            ("id",),
+            (
+                ("profile_id", "candidate_profiles", "id"),
+                ("schedule_id", "recurring_workflow_schedules", "id"),
+                ("application_id", "applications", "id"),
+            ),
+        ),
+        "scheduled_step_attempts": Table(
+            (
+                Column("grant_id", "text", False, 36),
+                Column("occurrence_id", "text", False, 64),
+                Column("owner_token", "text", False, 36),
+                Column("report_json", "json", False, 65_536),
+            ),
+            ("grant_id",),
+            (
+                ("grant_id", "scheduled_step_grants", "id"),
+                ("occurrence_id", "recurring_workflow_occurrences", "id"),
+            ),
+        ),
+    }
+)
+
+# Exact employer admissions, private session fences and revisioned authority.
+EMPLOYER_HANDOFF_TABLES = frozenset(
+    {
+        "employer_destination_bindings",
+        "employer_target_sessions",
+        "employer_handoff_admissions",
+        "employer_destination_binding_revisions",
+    }
+)
+TABLES.update(
+    {
+        "employer_handoff_admissions": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("application_id", "text", False, 36),
+                Column("source_run_id", "text", False, 36),
+                Column("source_session_id", "text", False, 36),
+                Column("target_session_id", "text", True, 36),
+                Column("state", "text", False, 30),
+                Column("review_fingerprint", "text", False, 64),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+                Column("updated_at", "datetime", False),
+                Column("expires_at", "datetime", False),
+            ),
+            ("id",),
+            (
+                ("application_id", "applications", "id"),
+                ("source_run_id", "supervised_portal_runs", "id"),
+                ("source_session_id", "browser_sessions", "id"),
+                ("target_session_id", "browser_sessions", "id"),
+            ),
+        ),
+        "employer_target_sessions": Table(
+            (
+                Column("session_id", "text", False, 36),
+                Column("admission_id", "text", False, 36),
+                Column("private_navigation", "boolean", False),
+                Column("requires_destination_binding", "boolean", False),
+                Column("recovery_policy", "text", False, 40),
+                Column("created_at", "datetime", False),
+            ),
+            ("session_id",),
+            (
+                ("admission_id", "employer_handoff_admissions", "id"),
+                ("session_id", "browser_sessions", "id"),
+            ),
+        ),
+        "employer_destination_bindings": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("application_id", "text", False, 36),
+                Column("run_id", "text", False, 36),
+                Column("browser_session_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("status", "text", False, 30),
+                Column("review_fingerprint", "text", False, 64),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+                Column("updated_at", "datetime", False),
+            ),
+            ("id",),
+            (
+                ("application_id", "applications", "id"),
+                ("browser_session_id", "browser_sessions", "id"),
+                ("run_id", "supervised_portal_runs", "id"),
+            ),
+        ),
+        "employer_destination_binding_revisions": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("binding_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("status", "text", False, 30),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+            ),
+            ("id",),
+            (("binding_id", "employer_destination_bindings", "id"),),
+        ),
+    }
+)
+
+# Saved search configuration is preserved exactly, including disabled/stale pins.
+SEARCH_POLICY_TABLES = frozenset({"provider_account_bindings", "candidate_search_policies"})
+TABLES.update(
+    {
+        "provider_account_bindings": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("binding_json", "json", False, 65_536),
+            ),
+            ("id",),
+            (("profile_id", "candidate_profiles", "id"),),
+        ),
+        "candidate_search_policies": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("account_binding_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("policy_json", "json", False, 65_536),
+            ),
+            ("id",),
+            (
+                ("account_binding_id", "provider_account_bindings", "id"),
+                ("profile_id", "candidate_profiles", "id"),
+            ),
+        ),
+    }
+)
+
+# Search sessions reserve a browser identity before launch; no application is fabricated.
+SEARCH_EXECUTION_TABLES = frozenset({"candidate_search_executions"})
+TABLES.update(
+    {
+        "candidate_search_executions": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("policy_id", "text", False, 36),
+                Column("policy_revision", "integer", False),
+                Column("workflow_id", "text", False, 100),
+                Column("browser_session_id", "text", False, 36),
+                Column("state", "text", False, 30),
+                Column("revision", "integer", False),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+                Column("updated_at", "datetime", False),
+            ),
+            ("id",),
+            (
+                ("profile_id", "candidate_profiles", "id"),
+                ("policy_id", "candidate_search_policies", "id"),
+            ),
+        )
+    }
+)
+
+# Application authority and effect receipts are history, never restored authority.
+APPLICATION_AUTHORITY_TABLES = frozenset(
+    {
+        "application_authorizations",
+        "application_authorization_revisions",
+        "application_authorization_steps",
+    }
+)
+TABLES.update(
+    {
+        "application_authorizations": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("application_id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("run_id", "text", False, 36),
+                Column("browser_session_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("status", "text", False, 30),
+                Column("review_fingerprint", "text", False, 64),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+                Column("updated_at", "datetime", False),
+                Column("expires_at", "datetime", False),
+            ),
+            ("id",),
+            (
+                ("application_id", "applications", "id"),
+                ("profile_id", "candidate_profiles", "id"),
+                ("run_id", "supervised_portal_runs", "id"),
+                ("browser_session_id", "browser_sessions", "id"),
+            ),
+        ),
+        "application_authorization_revisions": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("authorization_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("status", "text", False, 30),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+            ),
+            ("id",),
+            (("authorization_id", "application_authorizations", "id"),),
+        ),
+        "application_authorization_steps": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("authorization_id", "text", False, 36),
+                Column("application_id", "text", False, 36),
+                Column("authorization_revision", "integer", False),
+                Column("sequence", "integer", False),
+                Column("operation_key", "text", False, 64),
+                Column("state", "text", False, 30),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+                Column("updated_at", "datetime", False),
+            ),
+            ("id",),
+            (
+                ("authorization_id", "application_authorizations", "id"),
+                ("application_id", "applications", "id"),
+            ),
+        ),
+    }
+)
+
+# One-use final submissions and scheduled admission grants are durable authority.
+FINAL_SUBMISSION_TABLES = frozenset({"final_submission_receipts"})
+SCHEDULED_APPLICATION_TABLES = frozenset({"scheduled_application_grants"})
+TABLES.update(
+    {
+        "final_submission_receipts": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("application_id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("job_id", "text", False, 36),
+                Column("run_id", "text", False, 36),
+                Column("browser_session_id", "text", False, 36),
+                Column("revision", "integer", False),
+                Column("status", "text", False, 30),
+                Column("review_fingerprint", "text", False, 64),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+                Column("updated_at", "datetime", False),
+            ),
+            ("id",),
+            (
+                ("application_id", "applications", "id"),
+                ("profile_id", "candidate_profiles", "id"),
+                ("job_id", "jobs", "id"),
+                ("run_id", "supervised_portal_runs", "id"),
+                ("browser_session_id", "browser_sessions", "id"),
+            ),
+        ),
+        "scheduled_application_grants": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("application_id", "text", False, 36),
+                Column("authorization_id", "text", False, 36),
+                Column("schedule_id", "text", False, 36),
+                Column("occurrence_id", "text", False, 64),
+                Column("revision", "integer", False),
+                Column("state", "text", False, 30),
+                Column("runtime_epoch", "text", False, 100),
+                Column("owner_token", "text", True, 36),
+                Column("encrypted_payload", "text", False),
+                Column("created_at", "datetime", False),
+                Column("updated_at", "datetime", False),
+            ),
+            ("id",),
+            (
+                ("profile_id", "candidate_profiles", "id"),
+                ("application_id", "applications", "id"),
+                ("authorization_id", "application_authorizations", "id"),
+                ("schedule_id", "recurring_workflow_schedules", "id"),
+            ),
+        ),
+    }
+)
+
+RECURRING_SEARCH_TABLES = frozenset({"recurring_search_grants", "recurring_search_occurrences"})
+TABLES.update(
+    {
+        "recurring_search_grants": Table(
+            (
+                Column("id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("state", "text", False, 20),
+                Column("revision", "integer", False),
+                Column("encrypted_payload", "text", False),
+            ),
+            ("id",),
+            (("profile_id", "candidate_profiles", "id"),),
+        ),
+        "recurring_search_occurrences": Table(
+            (
+                Column("id", "text", False, 64),
+                Column("grant_id", "text", False, 36),
+                Column("profile_id", "text", False, 36),
+                Column("state", "text", False, 20),
+                Column("encrypted_payload", "text", False),
+            ),
+            ("id",),
+            (
+                ("grant_id", "recurring_search_grants", "id"),
+                ("profile_id", "candidate_profiles", "id"),
+            ),
+        ),
+    }
+)
+
 # Every current row in these domains is preserved once either database records
 # any external/replay root. This intentionally includes unrelated local changes.
 ROOTS = frozenset(
@@ -941,9 +1339,52 @@ EXACT_SETS = frozenset(
 )
 
 # These mutable snapshots also trigger admission when there is no mutation audit.
+EXACT_SETS = (
+    EXACT_SETS
+    | RECURRING_TABLES
+    | SCHEDULED_STEP_TABLES
+    | EMPLOYER_HANDOFF_TABLES
+    | SEARCH_POLICY_TABLES
+    | APPLICATION_AUTHORITY_TABLES
+    | SEARCH_EXECUTION_TABLES
+    | FINAL_SUBMISSION_TABLES
+    | SCHEDULED_APPLICATION_TABLES
+    | RECURRING_SEARCH_TABLES
+)
 ROOTS = ROOTS | EXACT_SETS
 
-MODERN_REVISION = "20260915_0030"
+MODERN_REVISION = "20261108_0040"
+# Prior complete schemas retain history semantics with only their known later tables absent.
+COMPATIBLE_HISTORY_REVISIONS = {
+    "20260915_0030": RECURRING_TABLES
+    | SCHEDULED_STEP_TABLES
+    | EMPLOYER_HANDOFF_TABLES
+    | SEARCH_POLICY_TABLES,
+    "20261022_0031": SCHEDULED_STEP_TABLES | EMPLOYER_HANDOFF_TABLES | SEARCH_POLICY_TABLES,
+    "20261105_0032": EMPLOYER_HANDOFF_TABLES | SEARCH_POLICY_TABLES,
+    "20261105_0033": SEARCH_POLICY_TABLES,
+    "20261105_0034": frozenset(),
+}
+COMPATIBLE_HISTORY_REVISIONS = {
+    revision: absent | APPLICATION_AUTHORITY_TABLES
+    for revision, absent in COMPATIBLE_HISTORY_REVISIONS.items()
+}
+COMPATIBLE_HISTORY_REVISIONS["20261105_0035"] = frozenset()
+COMPATIBLE_HISTORY_REVISIONS = {
+    revision: absent | SEARCH_EXECUTION_TABLES
+    for revision, absent in COMPATIBLE_HISTORY_REVISIONS.items()
+}
+COMPATIBLE_HISTORY_REVISIONS["20261105_0036"] = frozenset()
+COMPATIBLE_HISTORY_REVISIONS = {
+    revision: absent | FINAL_SUBMISSION_TABLES | SCHEDULED_APPLICATION_TABLES
+    for revision, absent in COMPATIBLE_HISTORY_REVISIONS.items()
+}
+COMPATIBLE_HISTORY_REVISIONS["20261107_0037"] = SCHEDULED_APPLICATION_TABLES
+COMPATIBLE_HISTORY_REVISIONS = {
+    revision: absent | RECURRING_SEARCH_TABLES
+    for revision, absent in COMPATIBLE_HISTORY_REVISIONS.items()
+}
+COMPATIBLE_HISTORY_REVISIONS["20261107_0038"] = RECURRING_SEARCH_TABLES
 OPERATIONAL_TABLES = frozenset(
     {"alembic_version", "backup_manifests", "backup_schedules", "restore_plans", "error_records"}
 )
@@ -951,6 +1392,18 @@ OPERATIONAL_TABLES = frozenset(
 # Only compiled, supported history-state values are interpretable. Opaque prose,
 # provider IDs for model adapters, and event names remain exact retained values.
 ENUM_FIELDS: dict[tuple[str, str], frozenset[str]] = {
+    ("final_submission_receipts", "status"): frozenset({"DISPATCHING", "UNCERTAIN", "CONFIRMED"}),
+    ("scheduled_application_grants", "state"): frozenset(
+        {
+            "PENDING",
+            "ADMITTED",
+            "REVOKED",
+            "REVIEW_REQUIRED",
+            "BLOCKED",
+            "UNCERTAIN",
+            "BUDGET_REACHED",
+        }
+    ),
     ("browser_sessions", "engine"): frozenset(BrowserEngine),
     ("browser_sessions", "state"): frozenset(BrowserSessionState),
     ("portal_runs", "state"): frozenset(WorkflowState),
@@ -1041,9 +1494,29 @@ LEGACY_EMPTY_REVISIONS = {
     ),
     "20260913_0029": frozenset({"external_effect_reconciliations"}),
 }
+LEGACY_EMPTY_REVISIONS = {
+    revision: absent
+    | RECURRING_TABLES
+    | SCHEDULED_STEP_TABLES
+    | EMPLOYER_HANDOFF_TABLES
+    | SEARCH_POLICY_TABLES
+    | APPLICATION_AUTHORITY_TABLES
+    | SEARCH_EXECUTION_TABLES
+    | FINAL_SUBMISSION_TABLES
+    | SCHEDULED_APPLICATION_TABLES
+    | RECURRING_SEARCH_TABLES
+    for revision, absent in LEGACY_EMPTY_REVISIONS.items()
+}
 
 # SQL uniqueness is checked explicitly even when a corrupted database lost its constraints.
 UNIQUES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "final_submission_receipts": (("application_id",), ("profile_id", "job_id")),
+    "candidate_search_executions": (("workflow_id",), ("browser_session_id",)),
+    "application_authorization_revisions": (("authorization_id", "revision"),),
+    "application_authorization_steps": (
+        ("authorization_id", "operation_key"),
+        ("authorization_id", "sequence"),
+    ),
     "workflow_events": (("workflow_id", "sequence"),),
     "document_versions": (("document_id", "version"),),
     "document_generation_audits": (("document_version_id",),),
@@ -1077,6 +1550,8 @@ UNIQUES: dict[str, tuple[tuple[str, ...], ...]] = {
     "external_effect_operations": (("claim_fingerprint",),),
     "external_effect_attempts": (("operation_id", "sequence"),),
     "external_effect_reconciliations": (("attempt_id",),),
+    "recurring_workflow_occurrences": (("schedule_id", "profile_id", "local_date"),),
+    "recurring_workflow_reservations": (("profile_id", "canonical_identity"),),
 }
 
 # SQLite declarations are part of restore compatibility. ``None`` is the
@@ -1354,3 +1829,103 @@ COMPATIBLE_EXTRA_INDEXES: dict[str, tuple[Index, ...]] = {
         Index("ix_application_answers_status", ("status",)),
     )
 }
+
+INDEXES.update(
+    {
+        "recurring_workflow_schedules": (
+            Index("ix_recurring_workflow_schedules_profile_id", ("profile_id",)),
+        ),
+        "recurring_workflow_occurrences": (
+            Index("ix_recurring_workflow_occurrences_profile_id", ("profile_id",)),
+        ),
+        "recurring_workflow_reservations": (
+            Index("ix_recurring_reservations_budget", ("profile_id", "budget_day")),
+        ),
+    }
+)
+
+
+INDEXES.update(
+    {
+        "employer_handoff_admissions": (
+            Index("ix_employer_handoff_admissions_application_id", ("application_id",)),
+        ),
+        "employer_destination_bindings": (
+            Index("ix_employer_destination_bindings_application_id", ("application_id",)),
+        ),
+    }
+)
+UNIQUES.update(
+    {
+        "employer_target_sessions": (("admission_id",),),
+        "employer_destination_bindings": (("browser_session_id",),),
+        "employer_destination_binding_revisions": (("binding_id", "revision"),),
+    }
+)
+
+INDEXES.update(
+    {
+        "provider_account_bindings": (
+            Index("ix_provider_account_bindings_profile_id", ("profile_id",)),
+        ),
+        "candidate_search_policies": (
+            Index("ix_candidate_search_policies_profile_id", ("profile_id",)),
+        ),
+    }
+)
+
+INDEXES["candidate_search_executions"] = (
+    Index("ix_candidate_search_executions_profile_id", ("profile_id",)),
+)
+
+
+INDEXES["scheduled_application_grants"] = (
+    Index("ix_scheduled_application_grants_profile_id", ("profile_id",)),
+)
+
+ENUM_FIELDS[("recurring_search_grants", "state")] = frozenset(
+    {"PREVIEW", "ACTIVE", "PAUSED", "REVOKED", "HELD", "EXHAUSTED"}
+)
+ENUM_FIELDS[("recurring_search_occurrences", "state")] = frozenset(
+    {"CLAIMED", "COMPLETED", "HELD", "UNCERTAIN"}
+)
+INDEXES["recurring_search_grants"] = (
+    Index("ix_recurring_search_grants_profile_id", ("profile_id",)),
+)
+INDEXES["recurring_search_occurrences"] = (
+    Index("ix_recurring_search_occurrences_grant_id", ("grant_id",)),
+    Index("ix_recurring_search_occurrences_profile_id", ("profile_id",)),
+)
+
+
+# Local preparation is immutable historical evidence, never application authority.
+RECURRING_PREPARATION_TABLES = frozenset({"recurring_search_preparations"})
+TABLES["recurring_search_preparations"] = Table(
+    (
+        Column("id", "text", False, 36),
+        Column("profile_id", "text", False, 36),
+        Column("occurrence_id", "text", False, 64),
+        Column("canonical_identity", "text", False, 64),
+        Column("encrypted_payload", "text", False),
+    ),
+    ("id",),
+    (
+        ("profile_id", "candidate_profiles", "id"),
+        ("occurrence_id", "recurring_search_occurrences", "id"),
+    ),
+)
+ROOTS = ROOTS | RECURRING_PREPARATION_TABLES
+EXACT_SETS = EXACT_SETS | RECURRING_PREPARATION_TABLES
+COMPATIBLE_HISTORY_REVISIONS = {
+    revision: absent | RECURRING_PREPARATION_TABLES
+    for revision, absent in COMPATIBLE_HISTORY_REVISIONS.items()
+}
+COMPATIBLE_HISTORY_REVISIONS["20261107_0039"] = RECURRING_PREPARATION_TABLES
+LEGACY_EMPTY_REVISIONS = {
+    revision: absent | RECURRING_PREPARATION_TABLES
+    for revision, absent in LEGACY_EMPTY_REVISIONS.items()
+}
+UNIQUES["recurring_search_preparations"] = (("profile_id", "canonical_identity"),)
+INDEXES["recurring_search_preparations"] = (
+    Index("ix_recurring_search_preparations_profile_id", ("profile_id",)),
+)

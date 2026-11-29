@@ -5,10 +5,18 @@ from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from job_apply_pro.api.routes.browser import BrowserServiceDependency
 from job_apply_pro.api.routes.core import CipherDependency
-from job_apply_pro.api.routes.portals import get_supervised_portal_service
+from job_apply_pro.api.routes.portals import (
+    FieldExecutionServiceDependency,
+    get_supervised_portal_service,
+)
 from job_apply_pro.browser.client import BrowserWorkerError, BrowserWorkerUnavailableError
 from job_apply_pro.config import get_settings
+from job_apply_pro.domain.full_application_execution import (
+    FullApplicationStepApproval,
+    FullApplicationStepResult,
+)
 from job_apply_pro.domain.greenhouse_application import (
     GreenhouseApplicationLaunchApproval,
     GreenhouseApplicationLaunchError,
@@ -35,6 +43,14 @@ from job_apply_pro.domain.portals import SupervisedPortalRunSnapshot
 from job_apply_pro.security.encryption import DecryptionError
 from job_apply_pro.security.keys import KeyConfigurationError
 from job_apply_pro.services.browser_runtime import BrowserPolicyError, BrowserSessionStateError
+from job_apply_pro.services.employer_handoff import EmployerHandoffService, EmployerReviewError
+from job_apply_pro.services.employer_native_execution import EmployerNativeExecutionService
+from job_apply_pro.services.field_execution import (
+    FieldExecutionConflictError,
+    FieldExecutionError,
+    FieldExecutionPolicyError,
+)
+from job_apply_pro.services.full_application_execution import FullApplicationExecutionService
 from job_apply_pro.services.greenhouse_application import GreenhouseApplicationService
 from job_apply_pro.services.job_readiness import JobReadinessService
 from job_apply_pro.services.knowledge import CandidateKnowledgeError, CandidateKnowledgeService
@@ -44,6 +60,11 @@ from job_apply_pro.services.supervised_portals import (
     SupervisedPortalStateError,
 )
 from job_apply_pro.storage.database import get_session
+from job_apply_pro.storage.employer_handoff_repository import (
+    EmployerHandoffConflictError,
+    EmployerHandoffRepository,
+)
+from job_apply_pro.storage.field_binding_repository import ApplicationFieldBindingRepository
 from job_apply_pro.storage.job_readiness_repository import JobReadinessRepository
 from job_apply_pro.storage.knowledge_repository import CandidateKnowledgeRepository
 from job_apply_pro.storage.repositories import (
@@ -264,3 +285,65 @@ def execute_greenhouse_form_action(
         raise HTTPException(503, "Browser worker is unavailable") from None
     except BrowserWorkerError:
         raise HTTPException(422, "The reviewed Greenhouse action could not be completed") from None
+
+
+def get_full_application_execution_service(
+    session: SessionDependency,
+    fields: FieldExecutionServiceDependency,
+    greenhouse: GreenhouseApplicationServiceDependency,
+    supervised: Annotated[SupervisedPortalService, Depends(get_supervised_portal_service)],
+    readiness: ReadinessService,
+    browser: BrowserServiceDependency,
+    cipher: CipherDependency,
+) -> FullApplicationExecutionService:
+    return FullApplicationExecutionService(
+        supervised=supervised,
+        fields=fields,
+        greenhouse=greenhouse,
+        bindings=ApplicationFieldBindingRepository(session),
+        applications=ApplicationRepository(session),
+        employer=EmployerNativeExecutionService(
+            EmployerHandoffService(
+                EmployerHandoffRepository(session, cipher),
+                readiness,
+                CandidateKnowledgeRepository(session),
+                browser,
+                supervised,
+                cipher,
+            ),
+            browser,
+            CandidateKnowledgeRepository(session),
+            supervised,
+        ),
+    )
+
+
+@router.post("/full-application/step", response_model=FullApplicationStepResult)
+def execute_reviewed_full_application_step(
+    application_id: ApplicationId,
+    approval: FullApplicationStepApproval,
+    service: Annotated[
+        FullApplicationExecutionService, Depends(get_full_application_execution_service)
+    ],
+) -> FullApplicationStepResult:
+    _match(application_id, approval.application_id)
+    try:
+        return _run(lambda: service.execute(approval))
+    except (
+        SupervisedPortalPolicyError,
+        FieldExecutionPolicyError,
+        BrowserPolicyError,
+        EmployerReviewError,
+    ) as error:
+        raise HTTPException(403, str(error)) from None
+    except (
+        SupervisedPortalStateError,
+        FieldExecutionConflictError,
+        BrowserSessionStateError,
+        EmployerHandoffConflictError,
+    ) as error:
+        raise HTTPException(409, str(error)) from None
+    except BrowserWorkerUnavailableError:
+        raise HTTPException(503, "Browser worker is unavailable") from None
+    except (BrowserWorkerError, FieldExecutionError):
+        raise HTTPException(422, "The reviewed full-form step could not be completed") from None

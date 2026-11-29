@@ -17,7 +17,7 @@ from job_apply_pro.domain.browser import (
     BrowserSessionSnapshot,
     BrowserSessionState,
 )
-from job_apply_pro.domain.candidate import CandidateBackup
+from job_apply_pro.domain.candidate import CandidateBackup, CandidateSummary
 from job_apply_pro.domain.challenges import ChallengeEvent, ChallengeSessionSnapshot
 from job_apply_pro.domain.checkpoints import EncryptedCheckpointRecord
 from job_apply_pro.domain.communications import (
@@ -53,6 +53,8 @@ class CandidateRepositoryProtocol(Protocol):
     def add_encrypted(self, backup: CandidateBackup) -> CandidateBackup: ...
 
     def get_encrypted(self, profile_id: str) -> CandidateBackup | None: ...
+
+    def list_summaries(self) -> list[CandidateSummary]: ...
 
 
 class JobRepositoryProtocol(Protocol):

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 
 from job_apply_pro.config import get_settings
@@ -69,8 +70,9 @@ def test_external_effect_migration_has_exact_shape_and_is_repeatable(
             ("subject_type", "subject_id", "created_at"),
         }
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-                "20260915_0030"
+            assert (
+                connection.scalar(text("SELECT version_num FROM alembic_version"))
+                == ScriptDirectory.from_config(config).get_current_head()
             )
             assert connection.execute(text("PRAGMA foreign_key_check")).all() == []
     finally:

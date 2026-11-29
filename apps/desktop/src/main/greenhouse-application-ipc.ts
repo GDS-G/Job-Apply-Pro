@@ -1,3 +1,12 @@
+import { scheduleReviewedStep } from "./scheduled-step-ipc.js";
+import { assertPlanningSender } from "./application-planning-ipc.js";
+import {
+  withReviewedStep,
+  requireStepPlan,
+  requireStepResult,
+  stepText,
+  validateStepApproval,
+} from "./full-application-step.js";
 import { BrowserWindow, dialog, ipcMain } from "electron";
 
 import type { BackendClient } from "./backend-client.js";
@@ -94,6 +103,10 @@ type GreenhouseApplicationClient = Pick<
   | "startGreenhouseApplicationLaunch"
   | "previewGreenhouseFormAction"
   | "executeGreenhouseFormAction"
+  | "previewFullApplication"
+  | "executeFullApplicationStep"
+  | "getScheduledStepContext"
+  | "createScheduledStepGrant"
 >;
 
 export function registerGreenhouseApplicationIpc(
@@ -161,82 +174,120 @@ export function registerGreenhouseApplicationIpc(
     );
   });
   ipcMain.handle("greenhouse-form-action:execute", async (event, ...args) => {
+    assertPlanningSender(event);
     if (args.length !== 1)
       throw new TypeError("Greenhouse form action request is invalid.");
     const value = formActionRecord(args[0]);
     const input = {
       application_id: identifier(value.application_id),
-      run_id: identifier(value.run_id),
+      run_id: stepText(value.run_id, "uuid"),
       action: formAction(value.action),
       control_key: controlKey(value.control_key),
       form_review_fingerprint: fingerprint(value.form_review_fingerprint),
     };
-    const current = await safe(() => client.previewGreenhouseFormAction(input));
-    if (
-      current.application_id !== input.application_id ||
-      current.run_id !== input.run_id ||
-      current.action !== input.action ||
-      current.control_key !== input.control_key ||
-      current.form_review_fingerprint !== input.form_review_fingerprint ||
-      current.policy_version !== "reviewed-greenhouse-form-action/1" ||
-      !/^[a-f0-9]{64}$/.test(current.preview_fingerprint)
-    )
-      throw new Error(
-        "The reviewed Greenhouse form action changed. Capture and review the current page again.",
+    return withReviewedStep(input.run_id, async () => {
+      const current = await safe(() =>
+        client.previewGreenhouseFormAction(input),
       );
-    const upload = current.action === "REVIEW_DOCUMENT_UPLOAD";
-    const documentFields = [
-      current.selected_document_version_id,
-      current.selected_document_file_name,
-      current.selected_document_sha256,
-    ];
-    const uploadDocumentValid =
-      typeof current.selected_document_version_id === "string" &&
-      current.selected_document_version_id.length >= 1 &&
-      current.selected_document_version_id.length <= 100 &&
-      typeof current.selected_document_file_name === "string" &&
-      current.selected_document_file_name.length >= 1 &&
-      current.selected_document_file_name.length <= 300 &&
-      !/[\\/]/.test(current.selected_document_file_name) &&
-      typeof current.selected_document_sha256 === "string" &&
-      /^[a-f0-9]{64}$/.test(current.selected_document_sha256);
-    if (
-      (upload && !uploadDocumentValid) ||
-      (!upload && documentFields.some((value) => value != null))
-    )
-      throw new Error(
-        "The reviewed Greenhouse form action changed. Capture and review the current page again.",
+      if (
+        current.application_id !== input.application_id ||
+        current.run_id !== input.run_id ||
+        current.action !== input.action ||
+        current.control_key !== input.control_key ||
+        current.form_review_fingerprint !== input.form_review_fingerprint ||
+        current.policy_version !== "reviewed-greenhouse-form-action/1" ||
+        !/^[a-f0-9]{64}$/.test(current.preview_fingerprint)
+      )
+        throw new Error(
+          "The reviewed Greenhouse form action changed. Capture and review the current page again.",
+        );
+      stepText(current.page_fingerprint, "page");
+      const plan = await safe(() =>
+        client.previewFullApplication(input.run_id, current.page_fingerprint),
       );
-    const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-    const options = {
-      type: "warning" as const,
-      title: upload
-        ? "Upload this exact reviewed document?"
-        : "Advance this exact reviewed Greenhouse form?",
-      message: `${display(current.control_label)} on ${display(current.stage.toLowerCase())}`,
-      detail: upload
-        ? `Application: ${input.application_id}\nDocument: ${display(current.selected_document_file_name ?? "Unavailable", 300)}\nImmutable version: ${display(current.selected_document_version_id ?? "Unavailable")}\nSHA-256: ${display(current.selected_document_sha256 ?? "Unavailable", 64)}\nPage: ${display(current.page_fingerprint)}\nForm review: ${input.form_review_fingerprint}\nThe temporary plaintext file is removed after this one reviewed upload. A visible filename is not final-submission proof.`
-        : `Application: ${input.application_id}\nCurrent stage: ${display(current.stage)}\nControl: ${display(current.control_label)}\nPage: ${display(current.page_fingerprint)}\nForm review: ${input.form_review_fingerprint}\nThe action must remain on the exact Greenhouse origin and reach a recognized later stage. It cannot submit the application.`,
-      buttons: [
-        "Cancel",
-        upload ? "Upload reviewed document" : "Advance reviewed form",
-      ],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    };
-    const result = owner
-      ? await dialog.showMessageBox(owner, options)
-      : await dialog.showMessageBox(options);
-    if (result.response !== 1) return null;
-    return safe(() =>
-      client.executeGreenhouseFormAction({
+      requireStepPlan(
+        plan,
+        current.page_fingerprint,
+        input.control_key,
+        input.action,
+      );
+      if (
+        plan.portal !== "GREENHOUSE" ||
+        plan.greenhouse_form?.review_fingerprint !==
+          input.form_review_fingerprint
+      )
+        throw new Error("The reviewed full application plan changed.");
+      const upload = current.action === "REVIEW_DOCUMENT_UPLOAD";
+      const documentFields = [
+        current.selected_document_version_id,
+        current.selected_document_file_name,
+        current.selected_document_sha256,
+      ];
+      const uploadDocumentValid =
+        typeof current.selected_document_version_id === "string" &&
+        current.selected_document_version_id.length >= 1 &&
+        current.selected_document_version_id.length <= 100 &&
+        typeof current.selected_document_file_name === "string" &&
+        current.selected_document_file_name.length >= 1 &&
+        current.selected_document_file_name.length <= 300 &&
+        !/[\\/]/.test(current.selected_document_file_name) &&
+        typeof current.selected_document_sha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(current.selected_document_sha256);
+      if (
+        (upload && !uploadDocumentValid) ||
+        (!upload && documentFields.some((value) => value != null))
+      )
+        throw new Error(
+          "The reviewed Greenhouse form action changed. Capture and review the current page again.",
+        );
+      const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+      const options = {
+        type: "warning" as const,
+        title: upload
+          ? "Upload this exact reviewed document?"
+          : "Advance this exact reviewed Greenhouse form?",
+        message: `${display(current.control_label)} on ${display(current.stage.toLowerCase())}`,
+        detail: upload
+          ? `Application: ${input.application_id}\nDocument: ${display(current.selected_document_file_name ?? "Unavailable", 300)}\nImmutable version: ${display(current.selected_document_version_id ?? "Unavailable")}\nSHA-256: ${display(current.selected_document_sha256 ?? "Unavailable", 64)}\nPage: ${display(current.page_fingerprint)}\nForm review: ${input.form_review_fingerprint}\nThe temporary plaintext file is removed after this one reviewed upload. A visible filename is not final-submission proof.`
+          : `Application: ${input.application_id}\nCurrent stage: ${display(current.stage)}\nControl: ${display(current.control_label)}\nPage: ${display(current.page_fingerprint)}\nForm review: ${input.form_review_fingerprint}\nThe action must remain on the exact Greenhouse origin and reach a recognized later stage. It cannot submit the application.`,
+        buttons: [
+          "Cancel",
+          upload ? "Upload reviewed document" : "Advance reviewed form",
+          "Schedule this exact step...",
+        ],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      };
+      options.detail += `\nFull application plan: ${plan.review_fingerprint}\nOne reviewed step only. Capture the current page before another step.`;
+      const result = owner
+        ? await dialog.showMessageBox(owner, options)
+        : await dialog.showMessageBox(options);
+      if (result.response !== 1 && result.response !== 2) return null;
+      const approval = {
         ...input,
         preview_fingerprint: current.preview_fingerprint,
         confirmation_phrase: upload
           ? "UPLOAD REVIEWED GREENHOUSE DOCUMENT"
           : "ADVANCE REVIEWED GREENHOUSE FORM",
-      }),
-    );
+      };
+      const command = {
+        application_id: input.application_id,
+        run_id: input.run_id,
+        control_key: input.control_key,
+        action: input.action,
+        review_page_fingerprint: current.page_fingerprint,
+        plan_review_fingerprint: plan.review_fingerprint,
+        greenhouse_approval: approval,
+      };
+      validateStepApproval(command);
+      if (result.response === 2)
+        return scheduleReviewedStep(client, event, command, plan);
+      const executed = await safe(() =>
+        client.executeFullApplicationStep(command),
+      );
+      requireStepResult(executed, command);
+      return executed.run;
+    });
   });
 }

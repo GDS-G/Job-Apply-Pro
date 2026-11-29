@@ -1,6 +1,78 @@
+import type { RecurringPreparationApi } from "./recurring-preparation.js";
+export type * from "./recurring-preparation.js";
+import type { ProviderSetupDesktopApi } from "./provider-setup.js";
+export type * from "./provider-setup.js";
+import type { RecurringSearchDesktopApi } from "./recurring-search.js";
+export type * from "./recurring-search.js";
+import type {
+  FinalSubmissionPreview,
+  FinalSubmissionResult,
+  FinalSubmissionReviewInput,
+  FinalSubmissionSubmitInput,
+  FinalSubmissionReceiptInput,
+} from "./final-submission.js";
+import type { ScheduledApplicationsApi } from "./scheduled-applications.js";
+import type {
+  BoardApplicationReview,
+  BoardApplicationResult,
+} from "./board-application.js";
+export * from "./board-application.js";
+import type { FullApplicationStepResult } from "./full-application-execution.js";
+import type { EmployerNativeStepInput } from "./employer-native-desktop.js";
+export type { EmployerNativeStepInput } from "./employer-native-desktop.js";
+import type {
+  ApplicationAuthorityScope,
+  ApplicationAuthorityReview,
+  ApplicationAuthorityApproveInput,
+  ApplicationAuthorityCommandInput,
+  ApplicationAuthorityStepsInput,
+  ApplicationAuthorization,
+  ApplicationStepReceipt,
+  ApplicationRunReport,
+} from "./application-authority.js";
+import type {
+  EmployerHandoffState,
+  EmployerDestinationBinding,
+} from "./employer-handoff.js";
+import type {
+  EmployerOpenInput,
+  EmployerLaunchResult,
+  EmployerBindInput,
+  EmployerRevokeInput,
+} from "./employer-desktop.js";
+import type {
+  BoardSavedJobReview,
+  BoardLocalSaveInput,
+  BoardImportResult,
+} from "./board-discovery.js";
+import type {
+  ScheduledStepPollingStatus,
+  ScheduledStepGrant,
+  ScheduledStepReport,
+} from "./scheduled-steps.js";
+export * from "./scheduled-steps.js";
+import type {
+  ApplicationRoute,
+  FullApplicationAssessment,
+} from "./application-routing.js";
+import type { SupervisedBoardAssessment } from "./board-adapters.js";
+import type { SearchExecutionDesktopApi } from "./search-execution.js";
+import type { SearchConfigurationDesktopApi } from "./search-policy.js";
+import type { RecurringConfigurationApi } from "./recurring-configuration.js";
+export * from "./recurring-configuration.js";
+import type { RuntimeCapabilityApi } from "./runtime-capabilities.js";
+export * from "./runtime-capabilities.js";
+type ConfigurationDesktopApi = RecurringConfigurationApi &
+  SearchConfigurationDesktopApi &
+  RuntimeCapabilityApi &
+  SearchExecutionDesktopApi &
+  RecurringSearchDesktopApi &
+  RecurringPreparationApi &
+  ProviderSetupDesktopApi;
+
 export const buildInfo = {
-  name: "Reviewed LinkedIn Job Identity",
-  version: "0.82.0-alpha.1",
+  name: "Reviewed LinkedIn Saved Jobs and Readiness",
+  version: "0.84.0-alpha.1",
   channel: "alpha",
 } as const;
 
@@ -58,6 +130,11 @@ export interface CandidateProfile {
   updated_at: string;
 }
 
+export interface CandidateSummary {
+  id: string;
+  display_name: string;
+}
+
 export interface Job {
   id: string;
   source: string;
@@ -110,6 +187,47 @@ export interface GreenhouseJobReview extends GreenhouseJobSummary {
   normalizer_version: string;
   review_fingerprint: string;
   qualification_status: "NOT_EVALUATED";
+}
+
+export interface LinkedInSavedJobReview {
+  source_kind: "linkedin-reviewed";
+  policy_version: "reviewed-linkedin-source/1";
+  normalizer_version: "linkedin-job-posting-v1";
+  external_id: string;
+  title: string;
+  employer: string;
+  location: string | null;
+  description: string;
+  description_hash: string;
+  source_url: string;
+  content_fingerprint: string;
+  capture: {
+    run_id: string;
+    workflow_id: string;
+    browser_session_id: string;
+    page_fingerprint: string;
+    captured_at: string;
+    review_fingerprint: string;
+    identity_review_fingerprint: string;
+  };
+  qualification_status: "NOT_EVALUATED";
+}
+export interface LinkedInLocalSaveInput {
+  run_id: string;
+  workflow_id: string;
+  profile_id: string;
+  browser_session_id: string;
+  page_fingerprint: string;
+}
+export type LinkedInJobImportInput = Omit<LinkedInLocalSaveInput, "run_id"> & {
+  content_fingerprint: string;
+};
+export interface LinkedInImportResult {
+  outcome: "IMPORTED" | "EXISTING" | "STALE_REVIEW" | "SOURCE_CHANGED";
+  application: Application | null;
+  job: Job | null;
+  workflow: WorkflowRunSnapshot | null;
+  notice: string;
 }
 
 export interface GreenhouseImportResult {
@@ -239,7 +357,8 @@ export interface JobReadinessSnapshot {
     | "RESUME_REVIEW"
     | "READY"
     | "STALE";
-  source: GreenhouseJobReview | null;
+  source:
+    GreenhouseJobReview | LinkedInSavedJobReview | BoardSavedJobReview | null;
   source_fingerprint: string | null;
   spans: SourceSpan[];
   evidence_claims: CandidateClaim[];
@@ -392,6 +511,8 @@ export interface BrowserObservedControl {
   href_has_fragment?: boolean;
   href_has_credentials?: boolean;
   href_download?: boolean;
+  observed_target?:
+    import("./employer-handoff.js").BrowserObservedTarget | null;
   canonical_field: string;
   section_path: string[];
   repeat_group: string;
@@ -452,7 +573,20 @@ export interface BrowserHeading {
   text: string;
 }
 
+export interface BrowserStructuredJobPosting {
+  title: string;
+  employer: string;
+  location: string | null;
+  description: string;
+  source_url: string | null;
+  identifier: string | null;
+}
+
 export interface BrowserObservation {
+  authority_context?:
+    import("./employer-handoff.js").BrowserAuthorityContext | null;
+  private_context?:
+    import("./employer-handoff.js").BrowserPrivateContext | null;
   sequence: number;
   url: string;
   title: string;
@@ -460,6 +594,8 @@ export interface BrowserObservation {
   page_type: string;
   page_fingerprint: string;
   headings: BrowserHeading[];
+  structured_job_postings?: BrowserStructuredJobPosting[];
+  structured_job_postings_complete?: boolean;
   tabs: BrowserTab[];
   accessibility_snapshot: string;
   visible_text: string;
@@ -809,6 +945,24 @@ export interface LinkedInJobIdentityReview {
   review_fingerprint: string;
   captured_at: string;
   notice: "Read-only identity review. No job was imported and no LinkedIn action was performed.";
+}
+
+export interface LinkedInJobPostingReview {
+  policy_version: "linkedin-job-posting-v1";
+  run_id: string;
+  browser_session_id: string;
+  source_url: string;
+  external_id: string;
+  title: string;
+  employer: string;
+  location: string | null;
+  description: string;
+  description_hash: string;
+  identity_review_fingerprint: string;
+  page_fingerprint: string;
+  review_fingerprint: string;
+  captured_at: string;
+  notice: "Read-only structured posting review. No job was imported and no LinkedIn action was performed.";
 }
 
 export interface SupervisedPortalStepEvidence {
@@ -2212,282 +2366,437 @@ export interface DesktopBridge {
     chrome: string;
     node: string;
   };
-  workbench: {
-    getStatus(): Promise<BackendRuntimeStatus>;
-    listWorkflows(): Promise<WorkflowRunSnapshot[]>;
-    getJobReadiness(applicationId: string): Promise<JobReadinessSnapshot>;
-    previewJobRequirements(
-      input: RequirementsRequest,
-    ): Promise<RequirementsPreview>;
-    approveJobRequirements(
-      input: ReadinessRequirementsApprovalInput,
-    ): Promise<JobReadinessSnapshot | null>;
-    previewJobQualification(
-      input: QualificationRequest,
-    ): Promise<QualificationPreview>;
-    approveJobQualification(
-      input: ReadinessQualificationApprovalInput,
-    ): Promise<JobReadinessSnapshot | null>;
-    previewJobResume(
-      input: DocumentSelectionRequest,
-    ): Promise<ReadinessSelectionPreview>;
-    approveJobResume(
-      input: ReadinessResumeApprovalInput,
-    ): Promise<JobReadinessSnapshot | null>;
-    previewGreenhouseApplicationLaunch(
-      applicationId: string,
-    ): Promise<GreenhouseApplicationLaunchPreview>;
-    startGreenhouseApplicationLaunch(
-      input: GreenhouseApplicationLaunchInput,
-    ): Promise<SupervisedPortalRunSnapshot | null>;
-    executeGreenhouseFormAction(
-      input: GreenhouseFormActionInput,
-    ): Promise<SupervisedPortalRunSnapshot | null>;
-    listGreenhouseJobs(
-      input: GreenhouseJobListInput,
-    ): Promise<GreenhouseJobList>;
-    reviewGreenhouseJob(
-      input: GreenhouseJobReviewInput,
-    ): Promise<GreenhouseJobReview>;
-    importGreenhouseJob(
-      input: GreenhouseJobImportInput,
-    ): Promise<GreenhouseImportResult>;
-    listBrowserSessions(workflowId?: string): Promise<BrowserSessionSnapshot[]>;
-    listBrowserProfiles(): Promise<BrowserProfileSnapshot[]>;
-    retireBrowserProfile(
-      engine: BrowserEngine,
-      profileName: string,
-    ): Promise<BrowserProfileRetirementResult | null>;
-    cleanupBrowserProfile(
-      engine: BrowserEngine,
-      profileName: string,
-      cleanupId: string,
-    ): Promise<BrowserProfileCleanupResult | null>;
-    reconcileBrowserField(
-      operationId: string,
-      sessionId: string,
-    ): Promise<BrowserFieldReconciliationResult | null>;
-    reconcileBrowserNavigation(
-      operationId: string,
-      sessionId: string,
-    ): Promise<BrowserNavigationReconciliationResult | null>;
-    reconcileBrowserUpload(
-      operationId: string,
-      sessionId: string,
-    ): Promise<BrowserUploadReconciliationResult | null>;
-    reconcileBrowserSubmission(
-      operationId: string,
-      sessionId: string,
-    ): Promise<BrowserSubmissionReconciliationResult | null>;
-    getCandidateKnowledge(
-      profileId: string,
-    ): Promise<CandidateKnowledgeSnapshot>;
-    selectAndImportResume(
-      profileId: string,
-      input: CandidateDocumentImportInput,
-    ): Promise<CandidateDocumentImportResult | null>;
-    previewDocumentSelection(
-      input: DocumentSelectionRequest,
-    ): Promise<DocumentSelectionPreview>;
-    approveDocumentSelection(
-      input: DocumentSelectionRequest,
-      documentVersionId: string,
-      reviewFingerprint: string,
-    ): Promise<DocumentSelectionAudit | null>;
-    reviewCandidateClaim(
-      claimId: string,
-      approved: boolean,
-    ): Promise<CandidateClaim>;
-    createAnswer(
-      profileId: string,
-      input: AnswerLibraryInput,
-    ): Promise<AnswerLibraryEntry | null>;
-    updateAnswer(
-      answerId: string,
-      expectedRevision: number,
-      input: AnswerLibraryInput,
-    ): Promise<AnswerLibraryEntry | null>;
-    listAnswerRevisions(answerId: string): Promise<AnswerLibraryRevision[]>;
-    draftApplicationAnswer(
-      input: ApplicationAnswerDraftInput,
-    ): Promise<ApplicationAnswer>;
-    listApplicationAnswers(applicationId: string): Promise<ApplicationAnswer[]>;
-    reviewApplicationAnswer(
-      answerId: string,
-      expectedRevision: number,
-      input: ApplicationAnswerReviewInput,
-    ): Promise<ApplicationAnswer | null>;
-    promoteApplicationAnswer(
-      answerId: string,
-      expectedRevision: number,
-    ): Promise<ApplicationAnswer | null>;
-    previewApplicationFieldBinding(
-      input: ApplicationFieldBindingPreviewInput,
-    ): Promise<ApplicationFieldBindingPreview>;
-    approveApplicationFieldBinding(
-      input: ApplicationFieldBindingPreviewInput,
-      expectedAnswerRevision: number,
-      reviewFingerprint: string,
-      automationPermission: Exclude<FieldAutomationPermission, "PROHIBITED">,
-    ): Promise<ApplicationFieldBinding | null>;
-    listApplicationFieldBindings(
-      applicationId: string,
-    ): Promise<ApplicationFieldBinding[]>;
-    executeApplicationField(
-      runId: string,
-      bindingId: string,
-      reviewPageFingerprint: string,
-      greenhouseFormReviewFingerprint?: string | null,
-    ): Promise<ApplicationFieldExecution | null>;
-    listApplicationFieldExecutions(
-      applicationId: string,
-    ): Promise<ApplicationFieldExecution[]>;
-    reviewApplicationFieldCoverage(
-      runId: string,
-      applicationId: string,
-    ): Promise<ApplicationFieldCoverageReview>;
-    previewTailoredDocument(
-      input: TailoredDocumentRequest,
-    ): Promise<TailoredDocumentPreview>;
-    generateTailoredDocument(
-      input: TailoredDocumentRequest,
-      reviewFingerprint: string,
-    ): Promise<TailoredDocumentResult | null>;
-    createCandidate(input: CandidateProfileCreate): Promise<CandidateProfile>;
-    startMockWorkflow(input: MockWorkflowCreate): Promise<WorkflowRunSnapshot>;
-    controlWorkflow(
-      workflowId: string,
-      action: WorkflowControlAction,
-    ): Promise<WorkflowRunSnapshot>;
-    listPortalRuns(): Promise<PortalRunSnapshot[]>;
-    listPortalCatalog(): Promise<PortalAdapterDefinition[]>;
-    prepareReferencePortal(
-      input: ReferencePortalRunCreate,
-    ): Promise<PortalRunSnapshot>;
-    confirmReferencePortal(
-      runId: string,
-      reviewFingerprint: string,
-    ): Promise<PortalRunSnapshot>;
-    listSupervisedPortalRuns(): Promise<SupervisedPortalRunSnapshot[]>;
-    startSupervisedPortal(
-      input: SupervisedPortalRunCreate,
-    ): Promise<SupervisedPortalRunSnapshot>;
-    captureSupervisedPortal(
-      runId: string,
-      priorPageFingerprint: string,
-    ): Promise<SupervisedPortalRunSnapshot>;
-    reviewLinkedInJobIdentity(
-      runId: string,
-    ): Promise<LinkedInJobIdentityReview>;
-    navigateSupervisedPortalLink(
-      runId: string,
-      controlKey: string,
-      expectedPageFingerprint: string,
-    ): Promise<SupervisedPortalRunSnapshot | null>;
-    submitSupervisedPortal(
-      runId: string,
-      reviewFingerprint: string,
-      greenhouseFormReviewFingerprint?: string | null,
-    ): Promise<SupervisedPortalRunSnapshot | null>;
-    stopSupervisedPortal(runId: string): Promise<SupervisedPortalRunSnapshot>;
-    listChallengeSessions(
-      workflowId?: string,
-    ): Promise<ChallengeSessionSnapshot[]>;
-    detectChallenge(
-      input: ChallengeSessionCreate,
-    ): Promise<ChallengeSessionSnapshot>;
-    getChallengeSuggestions(
-      sessionId: string,
-    ): Promise<ChallengeAnswerSuggestion[]>;
-    getChallengeModelRoutes(sessionId: string): Promise<ChallengeModelRoute[]>;
-    refreshChallenge(sessionId: string): Promise<ChallengeSessionSnapshot>;
-    answerChallenge(
-      sessionId: string,
-      input: ChallengeAnswerCommand,
-    ): Promise<ChallengeSessionSnapshot>;
-    completeChallenge(
-      sessionId: string,
-      reviewFingerprint: string,
-    ): Promise<ChallengeSessionSnapshot>;
-    completeChallengeIntervention(
-      sessionId: string,
-      priorFingerprint: string,
-    ): Promise<ChallengeSessionSnapshot>;
-    listIntegrationHealth(): Promise<IntegrationHealth[]>;
-    getProviderConfigurationStatus(): Promise<ProviderConfigurationStatus>;
-    selectAndImportProviderConfiguration(): Promise<ProviderConfigurationStatus | null>;
-    clearProviderConfiguration(): Promise<ProviderConfigurationStatus | null>;
-    startProviderAuthorization(
-      provider: IntegrationProvider,
-    ): Promise<OAuthAuthorizationRequest>;
-    revokeProviderAuthorization(
-      provider: IntegrationProvider,
-    ): Promise<OAuthAuthorizationState>;
-    syncProviderMessages(
-      provider: IntegrationProvider,
-    ): Promise<ProviderMessageSyncResult>;
-    syncProviderCalendar(
-      provider: IntegrationProvider,
-    ): Promise<ProviderCalendarSyncResult>;
-    listSyncedCalendarEvents(): Promise<SyncedCalendarEvent[]>;
-    createCalendarPlan(
-      input: CalendarMutationCreate,
-    ): Promise<CalendarMutationPlan>;
-    reviewAndCreateCalendarEvent(
-      id: string,
-      fingerprint: string,
-    ): Promise<
-      | CommunicationMutationAudit
-      | null
-      | { outcome: "NOT_DISPATCHED"; reason: "REVIEW_UNAVAILABLE" }
-    >;
-    listCommunicationRecords(): Promise<CommunicationRecord[]>;
-    listCommunicationDrafts(): Promise<OutboundDraft[]>;
-    createCommunicationDraft(
-      input: CommunicationDraftCreate,
-    ): Promise<OutboundDraft>;
-    sendCommunicationDraft(
-      id: string,
-      fingerprint: string,
-    ): Promise<CommunicationDraftSendResult>;
-    listCommunicationAudits(): Promise<CommunicationMutationAudit[]>;
-    getDailyCommunicationSummary(): Promise<DailyCommunicationSummary>;
-    getDesktopNotificationStatus(): Promise<DesktopNotificationStatus>;
-    refreshDesktopNotifications(): Promise<DesktopNotificationStatus>;
-    setNativeNotificationsEnabled(
-      enabled: boolean,
-    ): Promise<DesktopNotificationStatus>;
-    getOperationsDashboard(): Promise<OperationsDashboard>;
-    listMediaCleanup(): Promise<MediaCleanupListResponse>;
-    retryMediaCleanup(): Promise<MediaCleanupListResponse>;
-    resolveMediaCleanup(
-      id: string,
-      expectedUpdatedAt: string,
-      confirmation: string,
-    ): Promise<MediaCleanupListResponse>;
-    listBackups(): Promise<BackupManifest[]>;
-    listBackupSchedules(): Promise<BackupSchedule[]>;
-    createBackup(label: string): Promise<BackupManifest>;
-    createBackupSchedule(
-      label: string,
-      intervalHours: number,
-    ): Promise<BackupSchedule>;
-    verifyBackup(backupId: string): Promise<BackupVerification>;
-    stageRestore(backupId: string): Promise<RestorePlan>;
-    applyRestore(planId: string, fingerprint: string): Promise<boolean>;
-    listHelpTopics(): Promise<HelpTopic[]>;
-    exportSupportDiagnostics(): Promise<string | null>;
-    getUpdateStatus(): Promise<DesktopUpdateStatus>;
-    checkForUpdates(): Promise<DesktopUpdateStatus>;
-    downloadUpdate(): Promise<DesktopUpdateStatus>;
-    installUpdate(): Promise<void>;
-    onUpdateStatus(listener: (status: DesktopUpdateStatus) => void): () => void;
-    onDesktopNotificationStatus(
-      listener: (status: DesktopNotificationStatus) => void,
-    ): () => void;
-    onDesktopNotificationActivated(
-      listener: (destination: DesktopNotificationDestination) => void,
-    ): () => void;
-    onStatus(listener: (status: BackendRuntimeStatus) => void): () => void;
-  };
+  workbench: ConfigurationDesktopApi &
+    ScheduledApplicationsApi & {
+      previewFinalSubmissionReviewed(
+        input: FinalSubmissionReviewInput,
+      ): Promise<FinalSubmissionPreview>;
+      submitFinalApplicationReviewed(
+        input: FinalSubmissionSubmitInput,
+      ): Promise<FinalSubmissionResult | null>;
+      listFinalSubmissions(
+        input: ApplicationAuthorityScope,
+      ): Promise<FinalSubmissionResult[]>;
+      reconcileFinalSubmission(
+        input: FinalSubmissionReceiptInput,
+      ): Promise<FinalSubmissionResult>;
+      cancelFinalSubmissionReview(
+        input: FinalSubmissionReviewInput,
+      ): Promise<null>;
+      getStatus(): Promise<BackendRuntimeStatus>;
+      listWorkflows(): Promise<WorkflowRunSnapshot[]>;
+      getJobReadiness(applicationId: string): Promise<JobReadinessSnapshot>;
+      previewJobRequirements(
+        input: RequirementsRequest,
+      ): Promise<RequirementsPreview>;
+      approveJobRequirements(
+        input: ReadinessRequirementsApprovalInput,
+      ): Promise<JobReadinessSnapshot | null>;
+      previewJobQualification(
+        input: QualificationRequest,
+      ): Promise<QualificationPreview>;
+      approveJobQualification(
+        input: ReadinessQualificationApprovalInput,
+      ): Promise<JobReadinessSnapshot | null>;
+      previewJobResume(
+        input: DocumentSelectionRequest,
+      ): Promise<ReadinessSelectionPreview>;
+      approveJobResume(
+        input: ReadinessResumeApprovalInput,
+      ): Promise<JobReadinessSnapshot | null>;
+      reviewSavedBoardLaunch(
+        input: BoardApplicationReview,
+      ): Promise<BoardApplicationResult | null>;
+      cancelSavedBoardLaunchReview(
+        input: BoardApplicationReview,
+      ): Promise<void>;
+      previewGreenhouseApplicationLaunch(
+        applicationId: string,
+      ): Promise<GreenhouseApplicationLaunchPreview>;
+      startGreenhouseApplicationLaunch(
+        input: GreenhouseApplicationLaunchInput,
+      ): Promise<SupervisedPortalRunSnapshot | null>;
+      executeGreenhouseFormAction(
+        input: GreenhouseFormActionInput,
+      ): Promise<SupervisedPortalRunSnapshot | null>;
+      listGreenhouseJobs(
+        input: GreenhouseJobListInput,
+      ): Promise<GreenhouseJobList>;
+      reviewGreenhouseJob(
+        input: GreenhouseJobReviewInput,
+      ): Promise<GreenhouseJobReview>;
+      importGreenhouseJob(
+        input: GreenhouseJobImportInput,
+      ): Promise<GreenhouseImportResult>;
+      listBrowserSessions(
+        workflowId?: string,
+      ): Promise<BrowserSessionSnapshot[]>;
+      listBrowserProfiles(): Promise<BrowserProfileSnapshot[]>;
+      retireBrowserProfile(
+        engine: BrowserEngine,
+        profileName: string,
+      ): Promise<BrowserProfileRetirementResult | null>;
+      cleanupBrowserProfile(
+        engine: BrowserEngine,
+        profileName: string,
+        cleanupId: string,
+      ): Promise<BrowserProfileCleanupResult | null>;
+      reconcileBrowserField(
+        operationId: string,
+        sessionId: string,
+      ): Promise<BrowserFieldReconciliationResult | null>;
+      reconcileBrowserNavigation(
+        operationId: string,
+        sessionId: string,
+      ): Promise<BrowserNavigationReconciliationResult | null>;
+      reconcileBrowserUpload(
+        operationId: string,
+        sessionId: string,
+      ): Promise<BrowserUploadReconciliationResult | null>;
+      reconcileBrowserSubmission(
+        operationId: string,
+        sessionId: string,
+      ): Promise<BrowserSubmissionReconciliationResult | null>;
+      getCandidateKnowledge(
+        profileId: string,
+      ): Promise<CandidateKnowledgeSnapshot>;
+      selectAndImportResume(
+        profileId: string,
+        input: CandidateDocumentImportInput,
+      ): Promise<CandidateDocumentImportResult | null>;
+      previewDocumentSelection(
+        input: DocumentSelectionRequest,
+      ): Promise<DocumentSelectionPreview>;
+      approveDocumentSelection(
+        input: DocumentSelectionRequest,
+        documentVersionId: string,
+        reviewFingerprint: string,
+      ): Promise<DocumentSelectionAudit | null>;
+      reviewCandidateClaim(
+        claimId: string,
+        approved: boolean,
+      ): Promise<CandidateClaim>;
+      createAnswer(
+        profileId: string,
+        input: AnswerLibraryInput,
+      ): Promise<AnswerLibraryEntry | null>;
+      updateAnswer(
+        answerId: string,
+        expectedRevision: number,
+        input: AnswerLibraryInput,
+      ): Promise<AnswerLibraryEntry | null>;
+      listAnswerRevisions(answerId: string): Promise<AnswerLibraryRevision[]>;
+      draftApplicationAnswer(
+        input: ApplicationAnswerDraftInput,
+      ): Promise<ApplicationAnswer>;
+      listApplicationAnswers(
+        applicationId: string,
+      ): Promise<ApplicationAnswer[]>;
+      reviewApplicationAnswer(
+        answerId: string,
+        expectedRevision: number,
+        input: ApplicationAnswerReviewInput,
+      ): Promise<ApplicationAnswer | null>;
+      promoteApplicationAnswer(
+        answerId: string,
+        expectedRevision: number,
+      ): Promise<ApplicationAnswer | null>;
+      previewApplicationFieldBinding(
+        input: ApplicationFieldBindingPreviewInput,
+      ): Promise<ApplicationFieldBindingPreview>;
+      approveApplicationFieldBinding(
+        input: ApplicationFieldBindingPreviewInput,
+        expectedAnswerRevision: number,
+        reviewFingerprint: string,
+        automationPermission: Exclude<FieldAutomationPermission, "PROHIBITED">,
+      ): Promise<ApplicationFieldBinding | null>;
+      listApplicationFieldBindings(
+        applicationId: string,
+      ): Promise<ApplicationFieldBinding[]>;
+      executeApplicationField(
+        runId: string,
+        bindingId: string,
+        reviewPageFingerprint: string,
+        greenhouseFormReviewFingerprint: string | null,
+        applicationId: string,
+        controlKey: string,
+      ): Promise<ApplicationFieldExecution | null>;
+      listApplicationFieldExecutions(
+        applicationId: string,
+      ): Promise<ApplicationFieldExecution[]>;
+      reviewApplicationFieldCoverage(
+        runId: string,
+        applicationId: string,
+      ): Promise<ApplicationFieldCoverageReview>;
+      previewTailoredDocument(
+        input: TailoredDocumentRequest,
+      ): Promise<TailoredDocumentPreview>;
+      generateTailoredDocument(
+        input: TailoredDocumentRequest,
+        reviewFingerprint: string,
+      ): Promise<TailoredDocumentResult | null>;
+      listCandidates(): Promise<CandidateSummary[]>;
+      createCandidate(input: CandidateProfileCreate): Promise<CandidateProfile>;
+      startMockWorkflow(
+        input: MockWorkflowCreate,
+      ): Promise<WorkflowRunSnapshot>;
+      controlWorkflow(
+        workflowId: string,
+        action: WorkflowControlAction,
+      ): Promise<WorkflowRunSnapshot>;
+      listPortalRuns(): Promise<PortalRunSnapshot[]>;
+      listPortalCatalog(): Promise<PortalAdapterDefinition[]>;
+      prepareReferencePortal(
+        input: ReferencePortalRunCreate,
+      ): Promise<PortalRunSnapshot>;
+      confirmReferencePortal(
+        runId: string,
+        reviewFingerprint: string,
+      ): Promise<PortalRunSnapshot>;
+      previewApplicationRoute(
+        runId: string,
+        controlKey: string,
+        expectedPageFingerprint: string,
+      ): Promise<ApplicationRoute>;
+      previewFullApplication(
+        runId: string,
+        expectedPageFingerprint: string,
+      ): Promise<FullApplicationAssessment>;
+      reviewBoardAssessment(runId: string): Promise<SupervisedBoardAssessment>;
+      getScheduledStepPolling(): Promise<ScheduledStepPollingStatus>;
+      setScheduledStepPolling(
+        enabled: boolean,
+        expectedRevision: number,
+      ): Promise<ScheduledStepPollingStatus | null>;
+      listScheduledStepGrants(profileId: string): Promise<ScheduledStepGrant[]>;
+      listScheduledStepReports(
+        profileId: string,
+      ): Promise<ScheduledStepReport[]>;
+      revokeScheduledStepGrant(
+        profileId: string,
+        grantId: string,
+        expectedRevision: number,
+      ): Promise<ScheduledStepGrant | null>;
+      runScheduledStepDue(
+        profileId: string,
+        grantId: string,
+        expectedRevision: number,
+      ): Promise<ScheduledStepReport | null>;
+      listSupervisedPortalRuns(): Promise<SupervisedPortalRunSnapshot[]>;
+      startSupervisedPortal(
+        input: SupervisedPortalRunCreate,
+      ): Promise<SupervisedPortalRunSnapshot>;
+      captureSupervisedPortal(
+        runId: string,
+        priorPageFingerprint: string,
+      ): Promise<SupervisedPortalRunSnapshot>;
+      reviewLinkedInJobIdentity(
+        runId: string,
+      ): Promise<LinkedInJobIdentityReview>;
+      reviewLinkedInJobPosting(
+        runId: string,
+      ): Promise<LinkedInJobPostingReview>;
+      listApplicationAuthorities(
+        input: ApplicationAuthorityScope,
+      ): Promise<ApplicationAuthorization[]>;
+      listApplicationAuthoritySteps(
+        input: ApplicationAuthorityStepsInput,
+      ): Promise<ApplicationStepReceipt[]>;
+      approveApplicationAuthorityReviewed(
+        input: ApplicationAuthorityApproveInput,
+      ): Promise<ApplicationAuthorization | null>;
+      runApplicationAuthorityReviewed(
+        input: ApplicationAuthorityCommandInput,
+      ): Promise<ApplicationRunReport | null>;
+      revokeApplicationAuthorityReviewed(
+        input: ApplicationAuthorityCommandInput,
+      ): Promise<ApplicationAuthorization | null>;
+      cancelApplicationAuthorityReview(
+        input: ApplicationAuthorityReview,
+      ): Promise<void>;
+      reviewAndExecuteEmployerStep(
+        input: EmployerNativeStepInput,
+      ): Promise<FullApplicationStepResult | null>;
+      cancelEmployerStepReview(requestId: string): Promise<void>;
+      getEmployerHandoffState(
+        applicationId: string,
+        profileId: string,
+      ): Promise<EmployerHandoffState>;
+      reviewAndOpenEmployer(
+        input: EmployerOpenInput,
+      ): Promise<EmployerLaunchResult | null>;
+      reviewAndBindEmployer(
+        input: EmployerBindInput,
+      ): Promise<EmployerDestinationBinding | null>;
+      reviewAndRevokeEmployer(
+        input: EmployerRevokeInput,
+      ): Promise<EmployerDestinationBinding | null>;
+      reviewAndSaveBoardJob(
+        input: BoardLocalSaveInput,
+      ): Promise<BoardImportResult | null>;
+      reviewAndSaveLinkedInJob(
+        input: LinkedInLocalSaveInput,
+      ): Promise<LinkedInImportResult | null>;
+      navigateSupervisedPortalLink(
+        runId: string,
+        controlKey: string,
+        expectedPageFingerprint: string,
+      ): Promise<SupervisedPortalRunSnapshot | null>;
+      submitSupervisedPortal(
+        runId: string,
+        reviewFingerprint: string,
+        greenhouseFormReviewFingerprint?: string | null,
+      ): Promise<SupervisedPortalRunSnapshot | null>;
+      stopSupervisedPortal(runId: string): Promise<SupervisedPortalRunSnapshot>;
+      listChallengeSessions(
+        workflowId?: string,
+      ): Promise<ChallengeSessionSnapshot[]>;
+      detectChallenge(
+        input: ChallengeSessionCreate,
+      ): Promise<ChallengeSessionSnapshot>;
+      getChallengeSuggestions(
+        sessionId: string,
+      ): Promise<ChallengeAnswerSuggestion[]>;
+      getChallengeModelRoutes(
+        sessionId: string,
+      ): Promise<ChallengeModelRoute[]>;
+      refreshChallenge(sessionId: string): Promise<ChallengeSessionSnapshot>;
+      answerChallenge(
+        sessionId: string,
+        input: ChallengeAnswerCommand,
+      ): Promise<ChallengeSessionSnapshot>;
+      completeChallenge(
+        sessionId: string,
+        reviewFingerprint: string,
+      ): Promise<ChallengeSessionSnapshot>;
+      completeChallengeIntervention(
+        sessionId: string,
+        priorFingerprint: string,
+      ): Promise<ChallengeSessionSnapshot>;
+      listIntegrationHealth(): Promise<IntegrationHealth[]>;
+      getProviderConfigurationStatus(): Promise<ProviderConfigurationStatus>;
+      selectAndImportProviderConfiguration(): Promise<ProviderConfigurationStatus | null>;
+      clearProviderConfiguration(): Promise<ProviderConfigurationStatus | null>;
+      startProviderAuthorization(
+        provider: IntegrationProvider,
+      ): Promise<OAuthAuthorizationRequest>;
+      revokeProviderAuthorization(
+        provider: IntegrationProvider,
+      ): Promise<OAuthAuthorizationState>;
+      syncProviderMessages(
+        provider: IntegrationProvider,
+      ): Promise<ProviderMessageSyncResult>;
+      syncProviderCalendar(
+        provider: IntegrationProvider,
+      ): Promise<ProviderCalendarSyncResult>;
+      listSyncedCalendarEvents(): Promise<SyncedCalendarEvent[]>;
+      createCalendarPlan(
+        input: CalendarMutationCreate,
+      ): Promise<CalendarMutationPlan>;
+      reviewAndCreateCalendarEvent(
+        id: string,
+        fingerprint: string,
+      ): Promise<
+        | CommunicationMutationAudit
+        | null
+        | { outcome: "NOT_DISPATCHED"; reason: "REVIEW_UNAVAILABLE" }
+      >;
+      listCommunicationRecords(): Promise<CommunicationRecord[]>;
+      listCommunicationDrafts(): Promise<OutboundDraft[]>;
+      createCommunicationDraft(
+        input: CommunicationDraftCreate,
+      ): Promise<OutboundDraft>;
+      sendCommunicationDraft(
+        id: string,
+        fingerprint: string,
+      ): Promise<CommunicationDraftSendResult>;
+      listCommunicationAudits(): Promise<CommunicationMutationAudit[]>;
+      getDailyCommunicationSummary(): Promise<DailyCommunicationSummary>;
+      getDesktopNotificationStatus(): Promise<DesktopNotificationStatus>;
+      refreshDesktopNotifications(): Promise<DesktopNotificationStatus>;
+      setNativeNotificationsEnabled(
+        enabled: boolean,
+      ): Promise<DesktopNotificationStatus>;
+      getOperationsDashboard(): Promise<OperationsDashboard>;
+      listMediaCleanup(): Promise<MediaCleanupListResponse>;
+      retryMediaCleanup(): Promise<MediaCleanupListResponse>;
+      resolveMediaCleanup(
+        id: string,
+        expectedUpdatedAt: string,
+        confirmation: string,
+      ): Promise<MediaCleanupListResponse>;
+      listBackups(): Promise<BackupManifest[]>;
+      listBackupSchedules(): Promise<BackupSchedule[]>;
+      createBackup(label: string): Promise<BackupManifest>;
+      createBackupSchedule(
+        label: string,
+        intervalHours: number,
+      ): Promise<BackupSchedule>;
+      verifyBackup(backupId: string): Promise<BackupVerification>;
+      stageRestore(backupId: string): Promise<RestorePlan>;
+      applyRestore(planId: string, fingerprint: string): Promise<boolean>;
+      listHelpTopics(): Promise<HelpTopic[]>;
+      exportSupportDiagnostics(): Promise<string | null>;
+      getUpdateStatus(): Promise<DesktopUpdateStatus>;
+      checkForUpdates(): Promise<DesktopUpdateStatus>;
+      downloadUpdate(): Promise<DesktopUpdateStatus>;
+      installUpdate(): Promise<void>;
+      onUpdateStatus(
+        listener: (status: DesktopUpdateStatus) => void,
+      ): () => void;
+      onDesktopNotificationStatus(
+        listener: (status: DesktopNotificationStatus) => void,
+      ): () => void;
+      onDesktopNotificationActivated(
+        listener: (destination: DesktopNotificationDestination) => void,
+      ): () => void;
+      onStatus(listener: (status: BackendRuntimeStatus) => void): () => void;
+    };
 }
+
+export type {
+  ApplicationRoute,
+  FullApplicationAction,
+  FullApplicationControl,
+  FullApplicationAssessment,
+} from "./application-routing.js";
+
+export type {
+  BoardStage,
+  BoardDisposition,
+  BoardApplicationMode,
+  BoardJobIdentity,
+  BoardLaunchRoute,
+  BoardFormPlan,
+  BoardJobPosting,
+  BoardAdapterAssessment,
+  SupervisedBoardAssessment,
+} from "./board-adapters.js";
+
+export type {
+  ApplicationFieldExecutionApproval,
+  FullApplicationStepApproval,
+  FullApplicationStepResult,
+} from "./full-application-execution.js";
+
+export type {
+  BoardSourceCapture,
+  BoardSavedJobReview,
+  BoardSourceReview,
+  BoardJobImportInput,
+  BoardLocalSaveInput,
+  BoardImportResult,
+} from "./board-discovery.js";
+
+export type * from "./employer-handoff.js";
+
+export type * from "./employer-desktop.js";
+
+export type * from "./search-policy.js";
+
+export type * from "./application-authority.js";
+
+export type * from "./search-execution.js";
+
+export type * from "./final-submission.js";
+export type * from "./scheduled-applications.js";

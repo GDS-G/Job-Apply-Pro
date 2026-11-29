@@ -16,7 +16,7 @@ from job_apply_pro.domain.browser import (
     BrowserSessionSnapshot,
     BrowserSessionState,
 )
-from job_apply_pro.domain.candidate import CandidateBackup, CandidateStatus
+from job_apply_pro.domain.candidate import CandidateBackup, CandidateStatus, CandidateSummary
 from job_apply_pro.domain.checkpoints import EncryptedCheckpointRecord
 from job_apply_pro.domain.jobs import Job, JobCreate, JobRequirement
 from job_apply_pro.domain.portals import (
@@ -154,6 +154,17 @@ class WorkflowEventRepository:
 class CandidateRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    def list_summaries(self) -> list[CandidateSummary]:
+        rows = self._session.execute(
+            select(CandidateProfileRow.id, CandidateProfileRow.display_name).order_by(
+                CandidateProfileRow.created_at.desc(), CandidateProfileRow.id
+            )
+        ).all()
+        return [
+            CandidateSummary(id=profile_id, display_name=display_name)
+            for profile_id, display_name in rows
+        ]
 
     def add_encrypted(self, backup: CandidateBackup) -> CandidateBackup:
         self._session.add(

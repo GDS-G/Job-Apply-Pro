@@ -17,6 +17,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
+    & (Join-Path $PSScriptRoot "build_browser.ps1") -PythonPath $PythonPath
 }
 finally {
     Pop-Location

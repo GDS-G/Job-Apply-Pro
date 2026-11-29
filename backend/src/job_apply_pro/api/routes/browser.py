@@ -46,6 +46,7 @@ from job_apply_pro.services.browser_runtime import (
 )
 from job_apply_pro.services.external_effects import ExternalEffectService
 from job_apply_pro.storage.database import SessionFactory, get_session
+from job_apply_pro.storage.employer_handoff_repository import EmployerHandoffRepository
 from job_apply_pro.storage.external_effect_repository import ExternalEffectRepository
 from job_apply_pro.storage.repositories import (
     BrowserRuntimeRepository,
@@ -126,6 +127,7 @@ def get_browser_service(
         browser_artifact_dir=settings.browser_artifact_dir,
         default_headless=settings.browser_headless,
         automation_enabled=settings.automation_enabled,
+        employer_handoffs=EmployerHandoffRepository(session, cipher),
     )
 
 

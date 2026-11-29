@@ -1,13 +1,15 @@
 """Bounded read-only inspection; no ORM bootstrap, migration, merge or network."""
 
+import hashlib
 import json
 import math
 import sqlite3
 import time
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 from job_apply_pro.domain.browser import BrowserAction, BrowserObservation
 from job_apply_pro.domain.challenges import ChallengeSessionSnapshot
@@ -21,8 +23,18 @@ from job_apply_pro.domain.external_effects import (
     ExternalEffectReconciliationStatus,
     ExternalEffectStatus,
 )
+from job_apply_pro.domain.recurring_workflows import (
+    DailyWorkflowSchedule,
+    OfflineRunSummary,
+    PlannedOccurrence,
+    ProfileDispatchBudget,
+    require_aware,
+)
+from job_apply_pro.domain.scheduled_steps import ScheduledStepGrant, ScheduledStepReport
+from job_apply_pro.domain.search_policy import exact_origin as exact_search_origin
 from job_apply_pro.storage.restore_history_policy import (
     COMPATIBLE_EXTRA_INDEXES,
+    COMPATIBLE_HISTORY_REVISIONS,
     ENUM_FIELDS,
     INDEXES,
     LEGACY_EMPTY_REVISIONS,
@@ -338,9 +350,15 @@ def _inspect_history_database(database: sqlite3.Connection) -> HistorySnapshot:
     if len(revisions) != 1 or not isinstance(revisions[0][0], str):
         raise RestoreHistoryError(UNAVAILABLE)
     revision = revisions[0][0]
-    if revision != MODERN_REVISION and revision not in LEGACY_EMPTY_REVISIONS:
+    if (
+        revision != MODERN_REVISION
+        and revision not in LEGACY_EMPTY_REVISIONS
+        and revision not in COMPATIBLE_HISTORY_REVISIONS
+    ):
         raise RestoreHistoryError(UNAVAILABLE)
-    absent = LEGACY_EMPTY_REVISIONS.get(revision, frozenset())
+    absent = LEGACY_EMPTY_REVISIONS.get(
+        revision, COMPATIBLE_HISTORY_REVISIONS.get(revision, frozenset())
+    )
     result: dict[str, Rows] = {}
     total_rows, total_bytes = 0, 0
     for name, spec in TABLES.items():
@@ -399,7 +417,11 @@ def _inspect_history_database(database: sqlite3.Connection) -> HistorySnapshot:
                 seen.add(identity)
         result[name] = rows
     snapshot = HistorySnapshot(revision, result)
-    if revision != MODERN_REVISION and snapshot.has_history:
+    if (
+        revision != MODERN_REVISION
+        and revision not in COMPATIBLE_HISTORY_REVISIONS
+        and snapshot.has_history
+    ):
         raise RestoreHistoryError(
             "Legacy recorded history requires a post-upgrade complete backup; "
             "restore was not applied"
@@ -438,6 +460,24 @@ def inspect_history_bytes(value: bytes) -> HistorySnapshot:
         database.close()
 
 
+def _search_workflow_reference(snapshot: HistorySnapshot, table: str, row: Row) -> bool:
+    if table not in {"candidate_search_executions", "browser_sessions"}:
+        return False
+    workflow = row.get("workflow_id")
+    matches = [
+        record
+        for record in snapshot.tables["candidate_search_executions"].values()
+        if record["workflow_id"] == workflow
+    ]
+    if len(matches) != 1 or workflow != "saved-search:" + str(matches[0]["id"]):
+        return False
+    return row["id"] == (
+        matches[0]["id"]
+        if table == "candidate_search_executions"
+        else matches[0]["browser_session_id"]
+    )
+
+
 def require_relational_closure(snapshot: HistorySnapshot) -> None:
     """Validate explicit FK dependencies plus identities stored outside SQL FKs."""
     indices: dict[tuple[str, str], set[Value]] = {}
@@ -462,6 +502,7 @@ def require_relational_closure(snapshot: HistorySnapshot) -> None:
                 "workflow_id" in row
                 and row["workflow_id"] is not None
                 and row["workflow_id"] not in values("applications", "workflow_id")
+                and not _search_workflow_reference(snapshot, name, row)
             ):
                 raise RestoreHistoryError(UNAVAILABLE)
             if (
@@ -555,6 +596,9 @@ def require_relational_closure(snapshot: HistorySnapshot) -> None:
     _external_effect_ledger(snapshot)
     _ownership_closure(snapshot)
     _browser_challenge_payloads(snapshot)
+    _recurring_workflow_payloads(snapshot)
+    _scheduled_step_payloads(snapshot)
+    _search_policy_payloads(snapshot)
 
 
 def _external_effect_ledger(snapshot: HistorySnapshot) -> None:
@@ -690,6 +734,85 @@ def _external_effect_ledger(snapshot: HistorySnapshot) -> None:
             raise RestoreHistoryError(UNAVAILABLE)
 
 
+def _recurring_workflow_payloads(snapshot: HistorySnapshot) -> None:
+    """Validate bounded typed metadata and profile scope before restore admission."""
+
+    def payload(value: Value) -> object:
+        if not isinstance(value, str):
+            raise RestoreHistoryError(UNAVAILABLE)
+        return checked_json(value)
+
+    try:
+        schedules = snapshot.tables["recurring_workflow_schedules"]
+        occurrences = snapshot.tables["recurring_workflow_occurrences"]
+        reservations = snapshot.tables["recurring_workflow_reservations"]
+        for row in schedules.values():
+            policy = DailyWorkflowSchedule.model_validate(payload(row["policy_json"]))
+            if (
+                str(policy.id) != row["id"]
+                or str(policy.profile_id) != row["profile_id"]
+                or not isinstance(row["revision"], int)
+                or row["revision"] < 1
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+        for row in snapshot.tables["recurring_workflow_budgets"].values():
+            ProfileDispatchBudget.model_validate(
+                {
+                    "profile_id": row["profile_id"],
+                    "revision": row["revision"],
+                    "max_dispatches_per_utc_day": row["daily_cap"],
+                }
+            )
+        for row in occurrences.values():
+            occurrence = PlannedOccurrence.model_validate(payload(row["occurrence_json"]))
+            require_aware(occurrence.scheduled_at)
+            identity = (
+                f"{occurrence.schedule_id}:{occurrence.profile_id}:"
+                f"{occurrence.local_date.isoformat()}"
+            )
+            schedule = schedules.get((row["schedule_id"],))
+            if (
+                occurrence.id != row["id"]
+                or str(occurrence.profile_id) != row["profile_id"]
+                or str(occurrence.schedule_id) != row["schedule_id"]
+                or occurrence.local_date.isoformat() != row["local_date"]
+                or hashlib.sha256(identity.encode("ascii")).hexdigest() != occurrence.id
+                or schedule is None
+                or schedule["profile_id"] != row["profile_id"]
+                or not isinstance(row["schedule_revision"], int)
+                or not isinstance(schedule["revision"], int)
+                or not 1 <= row["schedule_revision"] <= schedule["revision"]
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+            UUID(str(row["owner_token"]))
+            if row["summary_json"] is not None:
+                summary = OfflineRunSummary.model_validate(payload(row["summary_json"]))
+                require_aware(summary.observed_at)
+                if summary.occurrence != occurrence or summary.dispatch_reserved != sum(
+                    reservation["occurrence_id"] == occurrence.id
+                    for reservation in reservations.values()
+                ):
+                    raise RestoreHistoryError(UNAVAILABLE)
+        for row in reservations.values():
+            occurrence_row = occurrences.get((row["occurrence_id"],))
+            at = datetime.fromisoformat(str(row["reserved_at"]))
+            # SQLite DateTime stores UTC instants without the offset in this
+            # project's ORM. Accept that reviewed representation as UTC only.
+            at = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
+            canonical_identity = row["canonical_identity"]
+            if (
+                occurrence_row is None
+                or occurrence_row["profile_id"] != row["profile_id"]
+                or at.date().isoformat() != row["budget_day"]
+                or not isinstance(canonical_identity, str)
+                or len(canonical_identity) != 64
+                or any(character not in "0123456789abcdef" for character in canonical_identity)
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+    except (KeyError, ValueError, TypeError, UnicodeError):
+        raise RestoreHistoryError(UNAVAILABLE) from None
+
+
 def _browser_challenge_payloads(snapshot: HistorySnapshot) -> None:
     def payload(value: Value) -> object:
         if not isinstance(value, str):
@@ -732,7 +855,11 @@ def _ownership_closure(snapshot: HistorySnapshot) -> None:
             application = (
                 get("applications", row["application_id"]) if "application_id" in row else None
             )
-            if application is None and row.get("workflow_id") is not None:
+            if (
+                application is None
+                and row.get("workflow_id") is not None
+                and not _search_workflow_reference(snapshot, table, row)
+            ):
                 application = workflows[row["workflow_id"]]
             if application is not None:
                 for field in ("profile_id", "job_id"):
@@ -832,7 +959,7 @@ def _ownership_closure(snapshot: HistorySnapshot) -> None:
                     raise RestoreHistoryError(UNAVAILABLE)
                 if application is None or run["workflow_id"] != application["workflow_id"]:
                     raise RestoreHistoryError(UNAVAILABLE)
-            if "browser_session_id" in row:
+            if "browser_session_id" in row and table != "candidate_search_executions":
                 browser = get("browser_sessions", row["browser_session_id"])
                 workflow = row.get("workflow_id") or (
                     application["workflow_id"] if application else None
@@ -867,3 +994,147 @@ def _ownership_closure(snapshot: HistorySnapshot) -> None:
                         raise RestoreHistoryError(UNAVAILABLE)
                     if target == "job_requirements" and linked["job_id"] != row.get("job_id"):
                         raise RestoreHistoryError(UNAVAILABLE)
+
+
+def _scheduled_step_payloads(snapshot: HistorySnapshot) -> None:
+    """Retain exact scoped grants, revocations and all admitted attempts across restore."""
+
+    def payload(value: Value) -> object:
+        if not isinstance(value, str):
+            raise RestoreHistoryError(UNAVAILABLE)
+        return checked_json(value)
+
+    try:
+        grants = snapshot.tables["scheduled_step_grants"]
+        schedules = snapshot.tables["recurring_workflow_schedules"]
+        budgets = snapshot.tables["recurring_workflow_budgets"]
+        occurrences = snapshot.tables["recurring_workflow_occurrences"]
+        reservations = snapshot.tables["recurring_workflow_reservations"]
+        parsed_grants: dict[str, ScheduledStepGrant] = {}
+        for row in grants.values():
+            grant = ScheduledStepGrant.model_validate(payload(row["grant_json"]))
+            request = grant.request
+            schedule = schedules.get((row["schedule_id"],))
+            budget = budgets.get((row["profile_id"],))
+            application = snapshot.tables["applications"].get((row["application_id"],))
+            if application is None:
+                raise RestoreHistoryError(UNAVAILABLE)
+            job = snapshot.tables["jobs"].get((application["job_id"],))
+            if job is None:
+                raise RestoreHistoryError(UNAVAILABLE)
+            canonical = hashlib.sha256(
+                json.dumps([job["source"], job["external_id"]], separators=(",", ":")).encode()
+            ).hexdigest()
+            if (
+                str(request.id) != row["id"]
+                or str(request.profile_id) != row["profile_id"]
+                or str(request.schedule_id) != row["schedule_id"]
+                or request.approval.application_id != row["application_id"]
+                or grant.revision != row["revision"]
+                or grant.revoked != row["revoked"]
+                or application["profile_id"] != row["profile_id"]
+                or schedule is None
+                or schedule["profile_id"] != row["profile_id"]
+                or not isinstance(schedule["revision"], int)
+                or request.schedule_revision > schedule["revision"]
+                or budget is None
+                or not isinstance(budget["revision"], int)
+                or request.budget_revision > budget["revision"]
+                or grant.canonical_identity != canonical
+                or not grant.issued_at < request.expires_at <= grant.issued_at + timedelta(days=7)
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+            parsed_grants[str(request.id)] = grant
+        for row in snapshot.tables["scheduled_step_attempts"].values():
+            report = ScheduledStepReport.model_validate(payload(row["report_json"]))
+            attempt_grant = parsed_grants.get(str(row["grant_id"]))
+            occurrence = occurrences.get((row["occurrence_id"],))
+            UUID(str(row["owner_token"]))
+            if (
+                attempt_grant is None
+                or str(report.grant_id) != row["grant_id"]
+                or report.occurrence_id != row["occurrence_id"]
+                or occurrence is None
+                or occurrence["profile_id"] != str(attempt_grant.request.profile_id)
+                or occurrence["schedule_id"] != str(attempt_grant.request.schedule_id)
+                or report.observed_at < attempt_grant.issued_at
+                or occurrence["summary_json"] is not None
+                or not any(
+                    item["occurrence_id"] == row["occurrence_id"]
+                    and item["profile_id"] == str(attempt_grant.request.profile_id)
+                    and item["canonical_identity"] == attempt_grant.canonical_identity
+                    for item in reservations.values()
+                )
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+    except (KeyError, ValueError, TypeError, UnicodeError):
+        raise RestoreHistoryError(UNAVAILABLE) from None
+
+
+def _search_policy_payloads(snapshot: HistorySnapshot) -> None:
+    from job_apply_pro.domain.search_policy import ProviderAccountBinding, SearchPolicy
+
+    def decoded(row: Row, field: str) -> object:
+        value = row[field]
+        if not isinstance(value, str):
+            raise RestoreHistoryError(UNAVAILABLE)
+        return checked_json(value)
+
+    try:
+        bindings = snapshot.tables["provider_account_bindings"]
+        policies = snapshot.tables["candidate_search_policies"]
+        for row in bindings.values():
+            binding = ProviderAccountBinding.model_validate(decoded(row, "binding_json"))
+            if (
+                (str(binding.id), str(binding.profile_id)) != (row["id"], row["profile_id"])
+                or not isinstance(row["revision"], int)
+                or row["revision"] < 1
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+        for row in policies.values():
+            policy = SearchPolicy.model_validate(decoded(row, "policy_json"))
+            if (
+                (str(policy.id), str(policy.profile_id), str(policy.account_binding_id))
+                != (row["id"], row["profile_id"], row["account_binding_id"])
+                or not isinstance(row["revision"], int)
+                or row["revision"] < 1
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+            bound = bindings[(row["account_binding_id"],)]
+            binding = ProviderAccountBinding.model_validate(decoded(bound, "binding_json"))
+            if (
+                binding.profile_id != policy.profile_id
+                or not isinstance(bound["revision"], int)
+                or policy.account_binding_revision > bound["revision"]
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+            # Earlier revisions may be stale after a legitimate configuration edit.
+            # Preserve them, but do not invent execution authority for stale pins.
+            if policy.account_binding_revision == bound["revision"] and (
+                binding.portal != policy.portal
+                or (
+                    policy.saved_search_url is not None
+                    and exact_search_origin(policy.saved_search_url) not in binding.allowed_origins
+                )
+                or (
+                    policy.greenhouse_board_token is not None
+                    and "https://boards-api.greenhouse.io" not in binding.allowed_origins
+                )
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+        for row in snapshot.tables["recurring_workflow_schedules"].values():
+            schedule = DailyWorkflowSchedule.model_validate(decoded(row, "policy_json"))
+            if len({ref.policy_id for ref in schedule.search_policies}) != len(
+                schedule.search_policies
+            ):
+                raise RestoreHistoryError(UNAVAILABLE)
+            for ref in schedule.search_policies:
+                policy_row = policies[(str(ref.policy_id),)]
+                if (
+                    policy_row["profile_id"] != str(schedule.profile_id)
+                    or not isinstance(policy_row["revision"], int)
+                    or ref.revision > policy_row["revision"]
+                ):
+                    raise RestoreHistoryError(UNAVAILABLE)
+    except (KeyError, TypeError, ValueError):
+        raise RestoreHistoryError(UNAVAILABLE) from None

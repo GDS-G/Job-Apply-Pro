@@ -22,6 +22,11 @@ from job_apply_pro.domain.greenhouse_form import (
     GreenhousePostconditionEvidence,
     GreenhousePostconditionKind,
 )
+from job_apply_pro.services.application_observation import (
+    has_attestation_control,
+    infer_application_page_type,
+    is_exact_unique_control,
+)
 
 
 class GreenhouseFormContractError(ValueError):
@@ -137,7 +142,8 @@ class GreenhouseFormContractService:
 
     def assess(self, observation: BrowserObservation) -> GreenhouseFormContractAssessment:
         _origin(observation.url)
-        stage = _STAGES.get(observation.page_type)
+        page_type = infer_application_page_type(observation)
+        stage = _STAGES.get(page_type)
         if stage is None:
             raise GreenhouseFormContractError(
                 f"Greenhouse form contract does not recognize {observation.page_type}"
@@ -151,9 +157,7 @@ class GreenhouseFormContractService:
         navigation = [
             control
             for control in observation.controls
-            if control.visible
-            and not control.disabled
-            and not control.busy
+            if is_exact_unique_control(control, observation.controls)
             and control.kind in {BrowserControlKind.BUTTON, BrowserControlKind.LINK}
             and _NAVIGATION_LABEL.fullmatch(_label(control))
         ]
@@ -167,7 +171,7 @@ class GreenhouseFormContractService:
             and not control.accessibility_hidden
             and control.kind is BrowserControlKind.BUTTON
             and control.repeat_count == 1
-            and control.locator is not None
+            and is_exact_unique_control(control, observation.controls)
             and _SUBMIT_LABEL.fullmatch(_label(control))
         ]
 
@@ -221,6 +225,9 @@ class GreenhouseFormContractService:
             stage not in {GreenhouseFormStage.REVIEW, GreenhouseFormStage.CONFIRMATION}
             and len(navigation) == 1
             and len(satisfied) == len(required)
+            and not observation.validation_errors
+            and not has_attestation_control(observation)
+            and not any(item.required and not item.visible for item in observation.controls)
         )
         limitations = [
             "Replay and sanitized-fixture validation is not authorized live compatibility.",
@@ -237,7 +244,7 @@ class GreenhouseFormContractService:
         payload: dict[str, object] = {
             "policy_version": GREENHOUSE_FORM_POLICY_VERSION,
             "page_fingerprint": observation.page_fingerprint,
-            "page_type": observation.page_type,
+            "page_type": page_type,
             "stage": stage.value,
             "required": [
                 {
@@ -256,7 +263,7 @@ class GreenhouseFormContractService:
         return GreenhouseFormContractAssessment(
             policy_version=GREENHOUSE_FORM_POLICY_VERSION,
             page_fingerprint=observation.page_fingerprint,
-            page_type=observation.page_type,
+            page_type=page_type,
             stage=stage,
             required_control_count=len(required),
             satisfied_required_count=len(satisfied),
@@ -449,7 +456,7 @@ class GreenhouseFormContractService:
             or control.inert
             or control.accessibility_hidden
             or control.repeat_count > 1
-            or control.locator is None
+            or not is_exact_unique_control(control, observation.controls)
         )
         if manual:
             return GreenhouseControlContract(

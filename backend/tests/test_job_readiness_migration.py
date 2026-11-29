@@ -14,7 +14,7 @@ def test_review_migration_preserves_legacy_requirements_without_approving_them(
     url = f"sqlite:///{(tmp_path / 'readiness-migration.db').as_posix()}"
     monkeypatch.setenv("JAP_DATABASE_URL", url)
     get_settings.cache_clear()
-    config = Config("backend/alembic.ini")
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     engine = create_engine(url)
     try:
         command.upgrade(config, "20260913_0025")

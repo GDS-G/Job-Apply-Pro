@@ -33,8 +33,29 @@ from job_apply_pro.domain.mail_threading import validate_mailbox
 from job_apply_pro.integrations.communications import validate_calendar_create
 from job_apply_pro.security.encryption import DecryptionError, SensitiveDataCipher
 from job_apply_pro.security.keys import KeyConfigurationError
+from job_apply_pro.services.application_restore_history import validate_application_history
+from job_apply_pro.services.employer_restore_history import validate_employer_history
+from job_apply_pro.services.final_submission_restore_history import (
+    validate_final_submission_history,
+)
+from job_apply_pro.services.recurring_preparation_restore_history import (
+    validate_recurring_preparation_history,
+)
+from job_apply_pro.services.recurring_search_restore_history import (
+    validate_recurring_search_history,
+)
+from job_apply_pro.services.scheduled_application_restore_history import (
+    validate_scheduled_application_history,
+)
+from job_apply_pro.services.search_execution_restore_history import (
+    validate_search_execution_history,
+)
 from job_apply_pro.storage.restore_gate_repository import RestoreAdmissionError, checked_path
-from job_apply_pro.storage.restore_history_policy import EXACT_SETS, TABLES
+from job_apply_pro.storage.restore_history_policy import (
+    APPLICATION_AUTHORITY_TABLES,
+    EXACT_SETS,
+    TABLES,
+)
 from job_apply_pro.storage.restore_history_repository import (
     UNAVAILABLE,
     HistorySnapshot,
@@ -55,6 +76,26 @@ __all__ = [
 # Explicit record contexts authenticate opaque snapshots without exposing them.
 # Formats may change only with a reviewed policy revision, never context guessing.
 ENCRYPTED = {
+    "recurring_search_preparations": {"encrypted_payload": ("recurring-preparation:{id}:v1", True)},
+    "recurring_search_grants": {"encrypted_payload": ("recurring-search-grant:{id}:v1", True)},
+    "recurring_search_occurrences": {
+        "encrypted_payload": ("recurring-search-occurrence:{id}:v1", True)
+    },
+    "final_submission_receipts": {"encrypted_payload": ("final-submission:{id}:v1", True)},
+    "scheduled_application_grants": {"encrypted_payload": ("scheduled-application:{id}:v1", True)},
+    "candidate_search_executions": {"encrypted_payload": ("search-execution:{id}:v1", True)},
+    "application_authorizations": {"encrypted_payload": ("application-authority:{id}:v1", True)},
+    "application_authorization_revisions": {
+        "encrypted_payload": ("application-authority-revision:{id}:v1", True)
+    },
+    "application_authorization_steps": {
+        "encrypted_payload": ("application-authority-step:{id}:v1", True)
+    },
+    "employer_handoff_admissions": {"encrypted_payload": ("employer-admission:{id}:v1", True)},
+    "employer_destination_bindings": {"encrypted_payload": ("employer-binding:{id}:v1", True)},
+    "employer_destination_binding_revisions": {
+        "encrypted_payload": ("employer-binding-revision:{id}:v1", True)
+    },
     "candidate_profiles": {"encrypted_contact": ("candidate:{id}:contact", True)},
     "document_versions": {"encrypted_extraction": ("document:{id}:extraction", True)},
     "answer_library": {
@@ -435,6 +476,12 @@ def _calendar_plan_payload(row: Mapping[str, object], payload: dict[str, object]
 
 def _authenticate(snapshot: HistorySnapshot, cipher: SensitiveDataCipher, deadline: float) -> None:
     reviews: dict[str, RequirementsReview | QualificationReview | ReadinessSelectionReview] = {}
+    employer_payloads: dict[tuple[str, str], dict[str, object]] = {}
+    recurring_search_payloads: dict[tuple[str, str], dict[str, object]] = {}
+    search_payloads: dict[str, dict[str, object]] = {}
+    final_submission_payloads: dict[str, dict[str, object]] = {}
+    scheduled_application_payloads: dict[str, dict[str, object]] = {}
+    application_payloads: dict[tuple[str, str], dict[str, object]] = {}
     for table, fields in ENCRYPTED.items():
         for row in snapshot.tables[table].values():
             if time.monotonic() > deadline:
@@ -455,6 +502,28 @@ def _authenticate(snapshot: HistorySnapshot, cipher: SensitiveDataCipher, deadli
                             raise RestoreHistoryError(UNAVAILABLE)
                     elif not isinstance(payload, dict):
                         raise RestoreHistoryError(UNAVAILABLE)
+                    if table == "final_submission_receipts":
+                        assert isinstance(payload, dict)
+                        final_submission_payloads[str(row["id"])] = payload
+                    if table == "scheduled_application_grants":
+                        assert isinstance(payload, dict)
+                        scheduled_application_payloads[str(row["id"])] = payload
+                    if table in {
+                        "recurring_search_grants",
+                        "recurring_search_occurrences",
+                        "recurring_search_preparations",
+                    }:
+                        assert isinstance(payload, dict)
+                        recurring_search_payloads[(table, str(row["id"]))] = payload
+                    if table == "candidate_search_executions":
+                        assert isinstance(payload, dict)
+                        search_payloads[str(row["id"])] = payload
+                    if table in APPLICATION_AUTHORITY_TABLES:
+                        assert isinstance(payload, dict)
+                        application_payloads[(table, str(row["id"]))] = payload
+                    if table.startswith("employer_"):
+                        assert isinstance(payload, dict)
+                        employer_payloads[(table, str(row["id"]))] = payload
                     if table == "communication_records":
                         assert isinstance(payload, dict)
                         for key in ("source_account_key", "source_connection_fingerprint"):
@@ -489,6 +558,21 @@ def _authenticate(snapshot: HistorySnapshot, cipher: SensitiveDataCipher, deadli
                                 "request_fingerprint"
                             ],
                         )
+    validate_search_execution_history(snapshot, search_payloads, deadline)
+    validate_employer_history(snapshot, employer_payloads, deadline, cipher)
+    validate_application_history(
+        snapshot, application_payloads, employer_payloads, deadline, cipher
+    )
+    validate_final_submission_history(
+        snapshot, final_submission_payloads, employer_payloads, deadline
+    )
+    validate_scheduled_application_history(
+        snapshot, scheduled_application_payloads, application_payloads, deadline
+    )
+    validate_recurring_search_history(
+        snapshot, recurring_search_payloads, search_payloads, deadline
+    )
+    validate_recurring_preparation_history(snapshot, recurring_search_payloads, deadline)
     _review_dependencies(snapshot, reviews, deadline)
 
 

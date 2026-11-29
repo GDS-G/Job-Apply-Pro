@@ -7,6 +7,8 @@ apps/desktop/backend-dist/
 .pyinstaller/
 coverage/
 *.tsbuildinfo
+# Shared contracts are authored in TypeScript and compiled into dist/.
+/packages/contracts/src/*.js
 
 # Python
 .venv/
@@ -44,3 +46,10 @@ Thumbs.db
 
 # Local model assets are managed outside source control.
 models/*/
+
+# Isolated validation builds
+apps/desktop/backend-dist-validation-*/
+.pyinstaller-validation-*/
+apps/desktop/electron-builder.validation.json
+
+apps/desktop/browser-dist/

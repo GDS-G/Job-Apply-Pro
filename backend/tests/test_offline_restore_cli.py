@@ -53,6 +53,7 @@ def test_offline_restore_cli_replaces_closed_database_and_restarts_state(
 
     environment = {
         **os.environ,
+        "JAP_WORKSPACE_ROOT": str(tmp_path),
         "JAP_DATABASE_URL": database_url,
         "JAP_DOCUMENT_DATA_DIR": str(documents),
         "JAP_BACKUP_DATA_DIR": str(tmp_path / "backups"),

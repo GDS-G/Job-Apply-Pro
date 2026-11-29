@@ -22,6 +22,7 @@ from job_apply_pro.domain.greenhouse_form import (
     GreenhouseFormActionPreview,
     GreenhouseFormActionRequest,
 )
+from job_apply_pro.domain.job_discovery import GreenhouseJobReview
 from job_apply_pro.domain.knowledge import CandidateDocumentVersionRecord
 from job_apply_pro.domain.portals import (
     PortalKind,
@@ -80,7 +81,7 @@ class GreenhouseApplicationService:
         if (
             not snapshot.supported
             or snapshot.status != "READY"
-            or snapshot.source is None
+            or not isinstance(snapshot.source, GreenhouseJobReview)
             or snapshot.source_fingerprint is None
             or snapshot.requirements_review is None
             or snapshot.qualification_review is None

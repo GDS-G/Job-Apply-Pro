@@ -1,3 +1,95 @@
+import type {
+  RecurringPreparationCommand,
+  RecurringPreparationView,
+} from "@job-apply-pro/contracts";
+import type {
+  SetupProvider,
+  ProviderSetupReview,
+  ProviderSetupApproval,
+} from "@job-apply-pro/contracts";
+import type {
+  RecurringSearchApproval,
+  RecurringSearchCommand,
+  RecurringSearchControl,
+  RecurringSearchGrant,
+  RecurringSearchOccurrence,
+} from "@job-apply-pro/contracts";
+import type {
+  FinalSubmissionApproval,
+  FinalSubmissionPreview,
+  FinalSubmissionRequest,
+  FinalSubmissionResult,
+  ScheduledApplicationApproval,
+  ScheduledApplicationGrant,
+  ScheduledApplicationPreviewRequest,
+  ScheduledApplicationReview,
+} from "@job-apply-pro/contracts";
+import type {
+  BoardApplicationPreview,
+  BoardApplicationApproval,
+} from "@job-apply-pro/contracts";
+import type {
+  SearchExecutionView,
+  SearchOpenApproval,
+  SearchAccountApproval,
+  SearchPolicyReference,
+} from "@job-apply-pro/contracts";
+import type {
+  ApplicationAuthorityContext,
+  ApplicationAuthorityPreviewRequest,
+  ApplicationAuthorityApproval,
+  ApplicationAuthorization,
+  ApplicationStepReceipt,
+  ApplicationRunReport,
+} from "@job-apply-pro/contracts";
+import type {
+  EmployerHandoffState,
+  EmployerHandoffAdmission,
+  EmployerHandoffApproval,
+  EmployerHandoffPreviewRequest,
+  EmployerIdentityReviewRequest,
+  EmployerDestinationBinding,
+  EmployerBindingApproval,
+  EmployerBindingRevocation,
+} from "@job-apply-pro/contracts";
+import type {
+  ScheduledStepPollingStatus,
+  ScheduledStepPollingUpdate,
+  ScheduledStepContext,
+  ScheduledStepGrant,
+  ScheduledStepGrantRequest,
+  ScheduledStepCommand,
+  ScheduledStepReport,
+} from "@job-apply-pro/contracts";
+import type {
+  FullApplicationStepApproval,
+  FullApplicationStepResult,
+} from "@job-apply-pro/contracts";
+import {
+  validateStepApproval,
+  requireStepResult,
+} from "./full-application-step.js";
+import type { SupervisedBoardAssessment } from "@job-apply-pro/contracts";
+import type {
+  ApplicationRoute,
+  FullApplicationAssessment,
+} from "@job-apply-pro/contracts";
+import type {
+  RecurringConfiguration,
+  ScheduleUpdate,
+  ScheduleConfiguration,
+  BudgetUpdate,
+  ProfileDispatchBudget,
+} from "@job-apply-pro/contracts";
+import type {
+  CapturedSearchReviewCommand,
+  CapturedSearchReviewResult,
+  SearchConfiguration,
+  AccountBindingUpdate,
+  SearchPolicyUpdate,
+  StoredAccountBinding,
+  StoredSearchPolicy,
+} from "@job-apply-pro/contracts";
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 
@@ -38,6 +130,7 @@ import type {
   CandidateKnowledgeSnapshot,
   CandidateProfile,
   CandidateProfileCreate,
+  CandidateSummary,
   ChallengeAnswerCommand,
   ChallengeAnswerSuggestion,
   ChallengeModelRoute,
@@ -68,6 +161,13 @@ import type {
   IntegrationHealth,
   IntegrationProvider,
   LinkedInJobIdentityReview,
+  LinkedInJobPostingReview,
+  LinkedInSavedJobReview,
+  BoardSourceReview,
+  BoardJobImportInput,
+  BoardImportResult,
+  LinkedInJobImportInput,
+  LinkedInImportResult,
   HelpTopic,
   MockWorkflowCreate,
   MediaCleanupListResponse,
@@ -125,6 +225,212 @@ export class BackendClient {
       "/runtime/status",
       options.signal ? { signal: options.signal } : {},
       options.timeoutMs,
+    );
+  }
+
+  previewProviderSetup(
+    profile: string,
+    provider: SetupProvider,
+  ): Promise<ProviderSetupReview> {
+    return this.request(
+      `/provider-setup/profiles/${encodeURIComponent(profile)}/preview`,
+      { method: "POST", body: JSON.stringify({ provider }) },
+    );
+  }
+  openProviderSetup(
+    profile: string,
+    review: string,
+    approval: ProviderSetupApproval,
+  ): Promise<BrowserSessionSnapshot> {
+    return this.request(
+      `/provider-setup/profiles/${encodeURIComponent(profile)}/reviews/${encodeURIComponent(review)}/open`,
+      { method: "POST", body: JSON.stringify(approval) },
+      120_000,
+    );
+  }
+  listProviderSetupSessions(
+    profile: string,
+    provider: SetupProvider,
+  ): Promise<BrowserSessionSnapshot[]> {
+    return this.request(
+      `/provider-setup/profiles/${encodeURIComponent(profile)}/sessions`,
+      { method: "POST", body: JSON.stringify({ provider }) },
+    );
+  }
+  closeProviderSetup(
+    profile: string,
+    session: string,
+  ): Promise<BrowserSessionSnapshot> {
+    return this.request(
+      `/provider-setup/profiles/${encodeURIComponent(profile)}/sessions/${encodeURIComponent(session)}/close`,
+      { method: "POST" },
+    );
+  }
+  listRecurringPreparations(
+    profileId: string,
+  ): Promise<RecurringPreparationView[]> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/recurring-preparations`,
+    );
+  }
+  prepareRecurringListing(
+    profileId: string,
+    command: RecurringPreparationCommand,
+  ): Promise<RecurringPreparationView> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/recurring-preparations`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  listRecurringSearches(profileId: string): Promise<RecurringSearchGrant[]> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/recurring`,
+    );
+  }
+  previewRecurringSearch(
+    profileId: string,
+    command: RecurringSearchCommand,
+  ): Promise<RecurringSearchGrant> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/recurring/preview`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  approveRecurringSearch(
+    profileId: string,
+    grantId: string,
+    approval: RecurringSearchApproval,
+  ): Promise<RecurringSearchGrant> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/recurring/${encodeURIComponent(grantId)}/approve`,
+      { method: "POST", body: JSON.stringify(approval) },
+    );
+  }
+  controlRecurringSearch(
+    profileId: string,
+    grantId: string,
+    command: RecurringSearchControl,
+  ): Promise<RecurringSearchGrant> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/recurring/${encodeURIComponent(grantId)}/control`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  listRecurringSearchOccurrences(
+    profileId: string,
+    grantId: string,
+  ): Promise<RecurringSearchOccurrence[]> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/recurring/${encodeURIComponent(grantId)}/occurrences`,
+    );
+  }
+  listSearchExecutions(profileId: string): Promise<SearchExecutionView[]> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/executions`,
+    );
+  }
+  previewSearchOpen(
+    profileId: string,
+    reference: SearchPolicyReference,
+  ): Promise<SearchExecutionView> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/executions/preview`,
+      { method: "POST", body: JSON.stringify({ reference }) },
+    );
+  }
+  openReviewedSearch(
+    profileId: string,
+    executionId: string,
+    approval: SearchOpenApproval,
+  ): Promise<SearchExecutionView> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/executions/${encodeURIComponent(executionId)}/open`,
+      { method: "POST", body: JSON.stringify(approval) },
+      120_000,
+    );
+  }
+  previewSearchAccount(
+    profileId: string,
+    executionId: string,
+  ): Promise<SearchExecutionView> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/executions/${encodeURIComponent(executionId)}/account-preview`,
+      { method: "POST" },
+      120_000,
+    );
+  }
+  captureReviewedSearch(
+    profileId: string,
+    executionId: string,
+    approval: SearchAccountApproval,
+  ): Promise<SearchExecutionView> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/executions/${encodeURIComponent(executionId)}/capture`,
+      { method: "POST", body: JSON.stringify(approval) },
+      120_000,
+    );
+  }
+  closeSearchExecution(
+    profileId: string,
+    executionId: string,
+  ): Promise<SearchExecutionView> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/executions/${encodeURIComponent(executionId)}/close`,
+      { method: "POST" },
+      120_000,
+    );
+  }
+  reviewCapturedSearch(
+    profileId: string,
+    command: CapturedSearchReviewCommand,
+  ): Promise<CapturedSearchReviewResult> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/captured-results`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  getSearchConfiguration(profileId: string): Promise<SearchConfiguration> {
+    return this.request(`/search/profiles/${encodeURIComponent(profileId)}`);
+  }
+  saveAccountBinding(
+    profileId: string,
+    command: AccountBindingUpdate,
+  ): Promise<StoredAccountBinding> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/binding`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  saveSearchPolicy(
+    profileId: string,
+    command: SearchPolicyUpdate,
+  ): Promise<StoredSearchPolicy> {
+    return this.request(
+      `/search/profiles/${encodeURIComponent(profileId)}/policy`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  getRecurringConfiguration(
+    profileId: string,
+  ): Promise<RecurringConfiguration> {
+    return this.request(`/recurring/profiles/${encodeURIComponent(profileId)}`);
+  }
+  saveRecurringSchedule(
+    profileId: string,
+    command: ScheduleUpdate,
+  ): Promise<ScheduleConfiguration> {
+    return this.request(
+      `/recurring/profiles/${encodeURIComponent(profileId)}/schedule`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  saveRecurringBudget(
+    profileId: string,
+    command: BudgetUpdate,
+  ): Promise<ProfileDispatchBudget> {
+    return this.request(
+      `/recurring/profiles/${encodeURIComponent(profileId)}/budget`,
+      { method: "POST", body: JSON.stringify(command) },
     );
   }
 
@@ -186,6 +492,98 @@ export class BackendClient {
     );
   }
 
+  previewFinalSubmission(
+    applicationId: string,
+    request: FinalSubmissionRequest,
+  ): Promise<FinalSubmissionPreview> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/final-submission/preview`,
+      { method: "POST", body: JSON.stringify(request) },
+    );
+  }
+  submitFinalApplication(
+    applicationId: string,
+    approval: FinalSubmissionApproval,
+  ): Promise<FinalSubmissionResult> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/final-submission/submit`,
+      { method: "POST", body: JSON.stringify(approval) },
+      120_000,
+    );
+  }
+  listFinalSubmissions(
+    applicationId: string,
+  ): Promise<FinalSubmissionResult[]> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/final-submission`,
+    );
+  }
+  reconcileFinalSubmission(
+    applicationId: string,
+    receiptId: string,
+  ): Promise<FinalSubmissionResult> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/final-submission/${encodeURIComponent(receiptId)}/reconcile`,
+      { method: "POST" },
+      120_000,
+    );
+  }
+  listScheduledApplications(
+    profileId: string,
+    applicationId: string,
+  ): Promise<ScheduledApplicationGrant[]> {
+    return this.request(
+      `/recurring/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/scheduled-authorities`,
+    );
+  }
+  previewScheduledApplication(
+    profileId: string,
+    applicationId: string,
+    command: ScheduledApplicationPreviewRequest,
+  ): Promise<ScheduledApplicationReview> {
+    return this.request(
+      `/recurring/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/scheduled-authorities/preview`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  approveScheduledApplication(
+    profileId: string,
+    applicationId: string,
+    command: ScheduledApplicationApproval,
+  ): Promise<ScheduledApplicationGrant> {
+    return this.request(
+      `/recurring/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/scheduled-authorities`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  revokeScheduledApplication(
+    profileId: string,
+    applicationId: string,
+    grantId: string,
+    command: { expected_revision: number },
+  ): Promise<ScheduledApplicationGrant> {
+    return this.request(
+      `/recurring/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/scheduled-authorities/${encodeURIComponent(grantId)}/revoke`,
+      { method: "POST", body: JSON.stringify(command) },
+    );
+  }
+  previewSavedBoardLaunch(
+    applicationId: string,
+  ): Promise<BoardApplicationPreview> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/board-launch`,
+    );
+  }
+  executeSavedBoardLaunch(
+    applicationId: string,
+    approval: BoardApplicationApproval,
+  ): Promise<SupervisedPortalRunSnapshot> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/board-launch`,
+      { method: "POST", body: JSON.stringify(approval) },
+      120_000,
+    );
+  }
   previewGreenhouseApplicationLaunch(
     applicationId: string,
   ): Promise<GreenhouseApplicationLaunchPreview> {
@@ -553,6 +951,19 @@ export class BackendClient {
     );
   }
 
+  async executeFullApplicationStep(
+    input: FullApplicationStepApproval,
+  ): Promise<FullApplicationStepResult> {
+    validateStepApproval(input);
+    const result = await this.request<FullApplicationStepResult>(
+      `/applications/${encodeURIComponent(input.application_id)}/job-review/full-application/step`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+    requireStepResult(result, input);
+    return result;
+  }
+
   executeApplicationField(
     runId: string,
     bindingId: string,
@@ -700,6 +1111,29 @@ export class BackendClient {
     return new Uint8Array(await response.arrayBuffer());
   }
 
+  async listCandidates(): Promise<CandidateSummary[]> {
+    const items = await this.request<unknown>("/candidates");
+    if (!Array.isArray(items)) {
+      throw new TypeError("Candidate profile list is invalid.");
+    }
+    return items.map((item: unknown) => {
+      if (
+        typeof item !== "object" ||
+        item === null ||
+        !("id" in item) ||
+        typeof item.id !== "string" ||
+        item.id.length === 0 ||
+        !("display_name" in item) ||
+        typeof item.display_name !== "string" ||
+        item.display_name.length === 0 ||
+        item.display_name.length > 200
+      ) {
+        throw new TypeError("Candidate profile summary is invalid.");
+      }
+      return { id: item.id, display_name: item.display_name };
+    });
+  }
+
   createCandidate(input: CandidateProfileCreate): Promise<CandidateProfile> {
     return this.request("/candidates", {
       method: "POST",
@@ -765,6 +1199,102 @@ export class BackendClient {
     );
   }
 
+  previewApplicationRoute(
+    runId: string,
+    controlKey: string,
+    expectedPageFingerprint: string,
+  ): Promise<ApplicationRoute> {
+    return this.request(
+      `/portals/supervised/runs/${encodeURIComponent(runId)}/links/${encodeURIComponent(controlKey)}/application-route`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          expected_page_fingerprint: expectedPageFingerprint,
+        }),
+      },
+      120_000,
+    );
+  }
+
+  previewFullApplication(
+    runId: string,
+    expectedPageFingerprint: string,
+  ): Promise<FullApplicationAssessment> {
+    return this.request(
+      `/portals/supervised/runs/${encodeURIComponent(runId)}/full-application/preview`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          expected_page_fingerprint: expectedPageFingerprint,
+        }),
+      },
+      120_000,
+    );
+  }
+
+  reviewBoardAssessment(runId: string): Promise<SupervisedBoardAssessment> {
+    return this.request(
+      `/portals/supervised/runs/${encodeURIComponent(runId)}/board-assessment`,
+      { method: "GET" },
+      120_000,
+    );
+  }
+  getScheduledStepPolling(): Promise<ScheduledStepPollingStatus> {
+    return this.request("/scheduled-steps/polling");
+  }
+  setScheduledStepPolling(
+    input: ScheduledStepPollingUpdate,
+  ): Promise<ScheduledStepPollingStatus> {
+    return this.request("/scheduled-steps/polling", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+  getScheduledStepContext(
+    applicationId: string,
+  ): Promise<ScheduledStepContext> {
+    return this.request(
+      `/scheduled-steps/applications/${encodeURIComponent(applicationId)}/context`,
+    );
+  }
+  createScheduledStepGrant(
+    profileId: string,
+    input: ScheduledStepGrantRequest,
+  ): Promise<ScheduledStepGrant> {
+    return this.request(
+      `/scheduled-steps/profiles/${encodeURIComponent(profileId)}/grants`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  }
+  listScheduledStepGrants(profileId: string): Promise<ScheduledStepGrant[]> {
+    return this.request(
+      `/scheduled-steps/profiles/${encodeURIComponent(profileId)}/grants`,
+    );
+  }
+  listScheduledStepReports(profileId: string): Promise<ScheduledStepReport[]> {
+    return this.request(
+      `/scheduled-steps/profiles/${encodeURIComponent(profileId)}/reports`,
+    );
+  }
+  revokeScheduledStepGrant(
+    profileId: string,
+    input: ScheduledStepCommand,
+  ): Promise<ScheduledStepGrant> {
+    return this.request(
+      `/scheduled-steps/profiles/${encodeURIComponent(profileId)}/revoke`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  }
+  runScheduledStepDue(
+    profileId: string,
+    input: ScheduledStepCommand,
+  ): Promise<ScheduledStepReport> {
+    return this.request(
+      `/scheduled-steps/profiles/${encodeURIComponent(profileId)}/run-due`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
   listSupervisedPortalRuns(): Promise<SupervisedPortalRunSnapshot[]> {
     return this.request("/portals/supervised/runs");
   }
@@ -799,6 +1329,176 @@ export class BackendClient {
     return this.request(
       `/portals/supervised/runs/${encodeURIComponent(runId)}/linkedin/job-identity`,
       { method: "GET" },
+      120_000,
+    );
+  }
+
+  reviewLinkedInJobPosting(runId: string): Promise<LinkedInJobPostingReview> {
+    return this.request(
+      `/portals/supervised/runs/${encodeURIComponent(runId)}/linkedin/job-posting`,
+      { method: "GET" },
+      120_000,
+    );
+  }
+
+  listApplicationAuthorities(
+    applicationId: string,
+  ): Promise<ApplicationAuthorization[]> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/authority`,
+    );
+  }
+  previewApplicationAuthority(
+    applicationId: string,
+    input: ApplicationAuthorityPreviewRequest,
+  ): Promise<ApplicationAuthorityContext> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/authority/preview`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
+  approveApplicationAuthority(
+    applicationId: string,
+    input: ApplicationAuthorityApproval,
+  ): Promise<ApplicationAuthorization> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/authority`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
+  listApplicationAuthoritySteps(
+    applicationId: string,
+    authorizationId: string,
+  ): Promise<ApplicationStepReceipt[]> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/authority/${encodeURIComponent(authorizationId)}/steps`,
+    );
+  }
+  revokeApplicationAuthority(
+    applicationId: string,
+    authorizationId: string,
+    expectedRevision: number,
+  ): Promise<ApplicationAuthorization> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/authority/${encodeURIComponent(authorizationId)}/revoke`,
+      {
+        method: "POST",
+        body: JSON.stringify({ expected_revision: expectedRevision }),
+      },
+    );
+  }
+  runApplicationAuthority(
+    applicationId: string,
+    authorizationId: string,
+    expectedRevision: number,
+  ): Promise<ApplicationRunReport> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/authority/${encodeURIComponent(authorizationId)}/run`,
+      {
+        method: "POST",
+        body: JSON.stringify({ expected_revision: expectedRevision }),
+      },
+      3_660_000,
+    );
+  }
+  getEmployerHandoffState(
+    applicationId: string,
+  ): Promise<EmployerHandoffState> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/employer-handoff`,
+    );
+  }
+  previewEmployerHandoff(
+    applicationId: string,
+    input: EmployerHandoffPreviewRequest,
+  ): Promise<EmployerHandoffAdmission> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/employer-handoff/preview`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
+  launchEmployerHandoff(
+    applicationId: string,
+    admissionId: string,
+    input: EmployerHandoffApproval,
+  ): Promise<SupervisedPortalRunSnapshot> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/employer-handoff/${encodeURIComponent(admissionId)}/launch`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
+  previewEmployerBinding(
+    applicationId: string,
+    admissionId: string,
+    input: EmployerIdentityReviewRequest,
+  ): Promise<EmployerDestinationBinding> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/employer-handoff/${encodeURIComponent(admissionId)}/binding-preview`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
+  approveEmployerBinding(
+    applicationId: string,
+    bindingId: string,
+    input: EmployerBindingApproval,
+  ): Promise<EmployerDestinationBinding> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/employer-handoff/bindings/${encodeURIComponent(bindingId)}/approve`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
+  revokeEmployerBinding(
+    applicationId: string,
+    bindingId: string,
+    input: EmployerBindingRevocation,
+  ): Promise<EmployerDestinationBinding> {
+    return this.request(
+      `/applications/${encodeURIComponent(applicationId)}/employer-handoff/bindings/${encodeURIComponent(bindingId)}/revoke`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
+
+  reviewBoardSavedSource(runId: string): Promise<BoardSourceReview> {
+    return this.request(
+      `/portals/supervised/runs/${encodeURIComponent(runId)}/board/saved-source`,
+      { method: "GET" },
+      120_000,
+    );
+  }
+
+  importBoardJob(
+    runId: string,
+    input: BoardJobImportInput,
+  ): Promise<BoardImportResult> {
+    return this.request(
+      `/portals/supervised/runs/${encodeURIComponent(runId)}/board/import`,
+      { method: "POST", body: JSON.stringify(input) },
+      120_000,
+    );
+  }
+
+  reviewLinkedInSavedSource(runId: string): Promise<LinkedInSavedJobReview> {
+    return this.request(
+      `/portals/supervised/runs/${encodeURIComponent(runId)}/linkedin/saved-source`,
+      { method: "GET" },
+      120_000,
+    );
+  }
+
+  importLinkedInJob(
+    runId: string,
+    input: LinkedInJobImportInput,
+  ): Promise<LinkedInImportResult> {
+    return this.request(
+      `/portals/supervised/runs/${encodeURIComponent(runId)}/linkedin/import`,
+      { method: "POST", body: JSON.stringify(input) },
       120_000,
     );
   }

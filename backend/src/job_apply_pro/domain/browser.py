@@ -106,6 +106,10 @@ class VerificationKind(StrEnum):
     VALUE_EQUALS = "VALUE_EQUALS"
     SELECTED_LABEL_EQUALS = "SELECTED_LABEL_EQUALS"
     CHECKED_EQUALS = "CHECKED_EQUALS"
+    FILE_INPUT_SHA256 = "FILE_INPUT_SHA256"
+    APPLICATION_STAGE_ADVANCED = "APPLICATION_STAGE_ADVANCED"
+    APPLICATION_STARTED = "APPLICATION_STARTED"
+    APPLICATION_SUBMITTED = "APPLICATION_SUBMITTED"
 
 
 class SemanticLocator(BaseModel):
@@ -128,7 +132,7 @@ class BrowserVerification(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     kind: VerificationKind = VerificationKind.NONE
-    value: str | None = Field(default=None, max_length=500)
+    value: str | None = Field(default=None, max_length=2000)
     locator: SemanticLocator | None = None
 
 
@@ -149,7 +153,7 @@ class BrowserAction(BaseModel):
     url: AnyHttpUrl | None = None
     value: str | None = Field(default=None, max_length=10_000)
     file_path: str | None = Field(default=None, max_length=2_000)
-    preconditions: list[BrowserVerification] = Field(default_factory=list, max_length=10)
+    preconditions: list[BrowserVerification] = Field(default_factory=list, max_length=101)
     intended_result: str = Field(min_length=1, max_length=500)
     timeout_ms: int = Field(default=10_000, ge=250, le=60_000)
     verification: BrowserVerification = Field(default_factory=BrowserVerification)
@@ -177,12 +181,37 @@ class BrowserHeading(BaseModel):
     text: str = Field(min_length=1, max_length=300)
 
 
+class BrowserStructuredJobPosting(BaseModel):
+    """Bounded JobPosting JSON-LD observed without executing page actions."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
+    employer: str = Field(min_length=1, max_length=200)
+    location: str | None = Field(default=None, max_length=200)
+    description: str = Field(min_length=1, max_length=50_000)
+    source_url: str | None = Field(default=None, max_length=2_000)
+    identifier: str | None = Field(default=None, max_length=200)
+
+
 class BrowserControlOption(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     value: str = Field(max_length=500)
     label: str = Field(max_length=300)
     locator: SemanticLocator | None = None
+
+
+class BrowserObservedTarget(BaseModel):
+    """Opaque worker-local destination; never an origin grant or a raw URL."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    reference: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    origin: str = Field(min_length=1, max_length=500)
+    display_url: str = Field(min_length=1, max_length=2_000)
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    source_sequence: int = Field(ge=1)
 
 
 class BrowserObservedControl(BaseModel):
@@ -208,6 +237,7 @@ class BrowserObservedControl(BaseModel):
     href_has_fragment: bool = False
     href_has_credentials: bool = False
     href_download: bool = False
+    observed_target: BrowserObservedTarget | None = None
     canonical_field: str = Field(default="", max_length=160)
     section_path: list[str] = Field(default_factory=list, max_length=10)
     repeat_group: str = Field(default="", max_length=200)
@@ -340,7 +370,10 @@ class BrowserObservedControl(BaseModel):
             BrowserControlKind.CHECKBOX: "checkbox",
         }
         semantic_role = role_by_kind.get(kind)
-        if kind is BrowserControlKind.CUSTOM and role.casefold() in {"combobox", "listbox"}:
+        if kind is BrowserControlKind.CUSTOM and role.casefold() in {
+            "combobox",
+            "listbox",
+        }:
             semantic_role = role.casefold()
         if semantic_name and label_source == "ARIA_LABELLEDBY" and semantic_role:
             locator = {
@@ -381,7 +414,8 @@ class BrowserObservedControl(BaseModel):
         legal_text = " ".join((label, group_label, text)).casefold()
         legal_attestation = bool(item.get("legal_attestation")) or bool(
             re.search(
-                r"\b(?:certif(?:y|ication)|attest|signature|consent|agree|terms)\b", legal_text
+                r"\b(?:certif(?:y|ication)|attest|signature|consent|agree|terms)\b",
+                legal_text,
             )
         )
         if "signature" in legal_text:
@@ -459,7 +493,10 @@ class BrowserObservedControl(BaseModel):
             item.get("direct_accessibility_hidden", item.get("directAccessibilityHidden"))
         )
         inherited_accessibility_hidden = bool(
-            item.get("inherited_accessibility_hidden", item.get("inheritedAccessibilityHidden"))
+            item.get(
+                "inherited_accessibility_hidden",
+                item.get("inheritedAccessibilityHidden"),
+            )
         )
         return {
             "index": index,
@@ -480,6 +517,7 @@ class BrowserObservedControl(BaseModel):
             "href_has_fragment": href_has_fragment,
             "href_has_credentials": href_has_credentials,
             "href_download": href_download,
+            "observed_target": item.get("observed_target"),
             "canonical_field": canonical_field,
             "section_path": section_path,
             "repeat_group": str(item.get("repeat_group", item.get("repeatGroup", "")))[:200],
@@ -555,9 +593,26 @@ class BrowserObservedControl(BaseModel):
         }
 
 
+class BrowserAuthorityContext(BaseModel):
+    """Worker-lifetime identity proof; no raw account credentials or target URL."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    browser_context_id: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    account_context_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    current_url_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class BrowserPrivateContext(BrowserAuthorityContext):
+    current_url_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    target_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class BrowserObservation(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    authority_context: BrowserAuthorityContext | None = None
+    private_context: BrowserPrivateContext | None = None
     sequence: int = Field(ge=1)
     url: str
     title: str
@@ -565,6 +620,10 @@ class BrowserObservation(BaseModel):
     page_type: str
     page_fingerprint: str
     headings: list[BrowserHeading] = Field(default_factory=list, max_length=50)
+    structured_job_postings: list[BrowserStructuredJobPosting] = Field(
+        default_factory=list, max_length=100
+    )
+    structured_job_postings_complete: bool = False
     tabs: list[BrowserTab]
     accessibility_snapshot: str
     visible_text: str
