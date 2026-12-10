@@ -69,6 +69,12 @@ and is not represented as a completely clean full development audit. See
 [dependency-security maintenance](../dependency-security.md) for the versions,
 scope and mitigation details.
 
+The release branch was pushed successfully. GitHub's push notice separately
+reported 131 alerts on the repository's older default branch (3 critical,
+58 high, 53 moderate and 17 low). This candidate has not been merged into that
+branch; its current lockfile/environment audit results do not mean the default
+branch's alerts have been resolved. Remote CI results are not claimed here.
+
 Nineteen stale generated JavaScript files beside authored TypeScript sources
 were quarantined so desktop tests and packaging resolve the intended current
 source. They are ignored build byproducts; contract output belongs in `dist/`.
