@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -37,6 +38,41 @@ describe("App", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("moves sidebar navigation to the matching workspace section without starting work", async () => {
+    const control = vi.spyOn(window.jobApplyPro.workbench, "controlWorkflow");
+    const { container } = render(<App />);
+    const primary = within(screen.getByRole("navigation", { name: "Primary" }));
+    await screen.findByRole("heading", {
+      name: "Candidate documents & evidence",
+    });
+    for (const [name, id] of [
+      ["Documents", "candidate-evidence"],
+      ["Workbench", "workbench-overview"],
+      ["Workflow queue", "workflow-queue"],
+      ["Agents", "application-portal"],
+      ["Communications", "communication-scheduling"],
+      ["Candidate profiles", "candidate-profiles"],
+    ]) {
+      const section = container.querySelector<HTMLElement>(`#${id}`)!;
+      const scroll = vi.fn();
+      Object.defineProperty(section, "scrollIntoView", {
+        configurable: true,
+        value: scroll,
+      });
+      const button = primary.getByRole("button", {
+        name: new RegExp(`^${name}`),
+      });
+      fireEvent.click(button);
+      expect(section).toHaveFocus();
+      expect(scroll).toHaveBeenCalledWith({
+        behavior: "smooth",
+        block: "start",
+      });
+      expect(button).toHaveAttribute("aria-current", "location");
+    }
+    expect(control).not.toHaveBeenCalled();
   });
 
   it.each([undefined, []] as (WorkflowControlAction[] | undefined)[])(

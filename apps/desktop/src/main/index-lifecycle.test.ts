@@ -27,12 +27,24 @@ const mocks = vi.hoisted(() => ({
   notificationStop: vi.fn(),
   notificationRefresh: vi.fn(async () => undefined),
   updateStatus: vi.fn(),
+  createUpdateManager: vi.fn(),
+  updateCheck: vi.fn(async () => undefined),
+  updateFeedExists: vi.fn(() => true),
   backendState: "degraded",
   errorBox: vi.fn(),
   admission: vi.fn<() => void>(),
   recovery: vi.fn(async () => "cancelled" as const),
   installGate: undefined as (() => Promise<void>) | undefined,
 }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    existsSync: mocks.updateFeedExists,
+    default: { ...actual, existsSync: mocks.updateFeedExists },
+  };
+});
 
 vi.mock("electron", () => ({
   app: {
@@ -125,13 +137,15 @@ vi.mock("./runtime-capabilities.js", () => ({
 vi.mock("./update-manager.js", () => ({
   UpdateManager: class {
     constructor(
-      _packaged: boolean,
-      _version: string,
+      enabled: boolean,
+      version: string,
       beforeInstall: () => Promise<void>,
+      disabledMessage?: string,
     ) {
       mocks.installGate = beforeInstall;
+      mocks.createUpdateManager(enabled, version, disabledMessage);
     }
-    check = async () => undefined;
+    check = mocks.updateCheck;
     onStatus = mocks.updateStatus;
   },
 }));
@@ -165,6 +179,7 @@ describe("desktop terminal lifecycle callers", () => {
     mocks.prepareUpdate.mockImplementation(async () => undefined);
     mocks.admission.mockImplementation(() => undefined);
     mocks.recovery.mockImplementation(async () => "cancelled");
+    mocks.updateFeedExists.mockReturnValue(true);
     vi.stubGlobal("__dirname", "C:/synthetic/out/main");
     vi.stubEnv("JAP_MASTER_KEY", "");
     // Empty is an explicit override, so remove it for key-initialization tests.
@@ -317,6 +332,33 @@ describe("desktop terminal lifecycle callers", () => {
     );
     expect(mocks.start).toHaveBeenCalledOnce();
     expect(mocks.installGate).toBeTypeOf("function");
+    expect(mocks.createUpdateManager).toHaveBeenCalledWith(
+      true,
+      "0.54.0-alpha.1",
+      expect.any(String),
+    );
+    expect(mocks.updateCheck).toHaveBeenCalledOnce();
+  });
+
+  it("does not automatically check for updates when a packaged private build has no feed", async () => {
+    mocks.packaged = true;
+    mocks.updateFeedExists.mockReturnValue(false);
+    Object.defineProperty(process, "resourcesPath", {
+      configurable: true,
+      value: "C:/synthetic/resources",
+    });
+    await import("./index.js");
+    await settle();
+    expect(mocks.createSupervisor).toHaveBeenCalledOnce();
+    expect(mocks.updateFeedExists).toHaveBeenCalledWith(
+      "C:\\synthetic\\resources\\app-update.yml",
+    );
+    expect(mocks.createUpdateManager).toHaveBeenCalledWith(
+      false,
+      "0.54.0-alpha.1",
+      expect.stringContaining("private build"),
+    );
+    expect(mocks.updateCheck).not.toHaveBeenCalled();
   });
 
   it("does not start a backend or overwrite invalid capability settings", async () => {

@@ -37,6 +37,8 @@ describe("update installation shutdown gate", () => {
   afterEach(() => {
     autoUpdater.removeAllListeners();
     vi.mocked(autoUpdater.quitAndInstall).mockReset();
+    vi.mocked(autoUpdater.checkForUpdates).mockReset();
+    vi.mocked(autoUpdater.downloadUpdate).mockReset();
     vi.mocked(spawn).mockReset();
     vi.clearAllTimers();
     vi.useRealTimers();
@@ -96,6 +98,40 @@ describe("update installation shutdown gate", () => {
     await new UpdateManager(true, "0.54.0-alpha.1", shutdown).install();
     expect(shutdown).not.toHaveBeenCalled();
     expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it("keeps a private build without a feed disabled and performs no updater work", async () => {
+    const shutdown = vi.fn(async () => undefined);
+    const message = "Automatic updates are unavailable for this private build.";
+    const updates = new UpdateManager(
+      false,
+      "0.85.0-alpha.1",
+      shutdown,
+      message,
+    );
+    expect(updates.status).toMatchObject({ state: "DISABLED", message });
+    await updates.check();
+    await updates.download();
+    await updates.install();
+    expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+    expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled();
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    expect(shutdown).not.toHaveBeenCalled();
+    expect(autoUpdater.listenerCount("checking-for-update")).toBe(0);
+  });
+
+  it("retains manual signed-channel checks and conservative updater flags", async () => {
+    const updates = new UpdateManager(
+      true,
+      "0.85.0-alpha.1",
+      async () => undefined,
+    );
+    expect(updates.status.state).toBe("IDLE");
+    await updates.check();
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledOnce();
+    expect(autoUpdater.autoDownload).toBe(false);
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+    expect(autoUpdater.allowDowngrade).toBe(false);
   });
 
   it.each(["nonzero", "timeout then late exit"])(

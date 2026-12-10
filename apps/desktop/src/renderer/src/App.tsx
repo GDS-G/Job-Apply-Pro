@@ -136,6 +136,8 @@ function AppMark() {
 
 export function App() {
   const [status, setStatus] = useState(initialStatus);
+  const [activeNavigation, setActiveNavigation] =
+    useState("workbench-overview");
   const [workflows, setWorkflows] = useState<WorkflowRunSnapshot[]>([]);
   const [browserSessions, setBrowserSessions] = useState<
     BrowserSessionSnapshot[]
@@ -533,6 +535,16 @@ export function App() {
       }
     }
   }, []);
+
+  const navigateWorkspace = useCallback((sectionId: string) => {
+    const section = document.getElementById(sectionId);
+    if (!section) return;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    setActiveNavigation(sectionId);
+  }, []);
+  const navigationClass = (sectionId: string) =>
+    `nav-item${activeNavigation === sectionId ? " nav-item--active" : ""}`;
 
   const focusNotificationDestination = useCallback(
     (destination: DesktopNotificationDestination) => {
@@ -2121,31 +2133,67 @@ export function App() {
         <AppMark />
         <nav aria-label="Primary">
           <span className="nav-label">Workspace</span>
-          <button className="nav-item nav-item--active" type="button">
+          <button
+            className={navigationClass("workbench-overview")}
+            aria-current={
+              activeNavigation === "workbench-overview" ? "location" : undefined
+            }
+            onClick={() => navigateWorkspace("workbench-overview")}
+            type="button"
+          >
             <LayoutDashboard size={18} /> <span>Workbench</span>
           </button>
-          <button className="nav-item" type="button">
+          <button
+            className={navigationClass("workflow-queue")}
+            aria-current={
+              activeNavigation === "workflow-queue" ? "location" : undefined
+            }
+            onClick={() => navigateWorkspace("workflow-queue")}
+            type="button"
+          >
             <ListChecks size={18} /> <span>Workflow queue</span>{" "}
             <b>{workflows.length}</b>
           </button>
           <button
-            className="nav-item"
+            className={navigationClass("candidate-profiles")}
+            aria-current={
+              activeNavigation === "candidate-profiles" ? "location" : undefined
+            }
             type="button"
-            onClick={() => {
-              const panel = document.getElementById("candidate-profiles");
-              panel?.focus();
-              panel?.scrollIntoView?.({ block: "start" });
-            }}
+            onClick={() => navigateWorkspace("candidate-profiles")}
           >
             <UserRound size={18} /> <span>Candidate profiles</span>
           </button>
-          <button className="nav-item" type="button">
+          <button
+            className={navigationClass("candidate-evidence")}
+            aria-current={
+              activeNavigation === "candidate-evidence" ? "location" : undefined
+            }
+            onClick={() => navigateWorkspace("candidate-evidence")}
+            type="button"
+          >
             <FileText size={18} /> <span>Documents</span>
           </button>
-          <button className="nav-item" type="button">
+          <button
+            className={navigationClass("application-portal")}
+            aria-current={
+              activeNavigation === "application-portal" ? "location" : undefined
+            }
+            onClick={() => navigateWorkspace("application-portal")}
+            type="button"
+          >
             <Bot size={18} /> <span>Agents</span>
           </button>
-          <button className="nav-item" type="button">
+          <button
+            className={navigationClass("communication-scheduling")}
+            aria-current={
+              activeNavigation === "communication-scheduling"
+                ? "location"
+                : undefined
+            }
+            onClick={() => navigateWorkspace("communication-scheduling")}
+            type="button"
+          >
             <Mail size={18} /> <span>Communications</span>{" "}
             <b>{communications.length}</b>
           </button>
@@ -2162,15 +2210,14 @@ export function App() {
             </p>
           </div>
           <button
-            className="nav-item"
+            className={navigationClass("runtime-capability-settings")}
+            aria-current={
+              activeNavigation === "runtime-capability-settings"
+                ? "location"
+                : undefined
+            }
             type="button"
-            onClick={() => {
-              const panel = document.getElementById(
-                "runtime-capability-settings",
-              );
-              panel?.focus();
-              panel?.scrollIntoView?.({ block: "start" });
-            }}
+            onClick={() => navigateWorkspace("runtime-capability-settings")}
           >
             <Settings size={18} /> <span>Settings</span>
           </button>
@@ -2192,7 +2239,7 @@ export function App() {
         </header>
 
         <div className="workspace">
-          <section className="hero-row">
+          <section className="hero-row" id="workbench-overview" tabIndex={-1}>
             <div>
               <span className="eyebrow">Local-first application workspace</span>
               <h1>Supervised application workbench</h1>
@@ -2426,7 +2473,11 @@ export function App() {
           </section>
 
           <section className="content-grid">
-            <article className="panel panel--queue" id="workflow-queue">
+            <article
+              className="panel panel--queue"
+              id="workflow-queue"
+              tabIndex={-1}
+            >
               <div className="panel__header">
                 <div>
                   <h2>Durable workflow queue</h2>
@@ -2729,7 +2780,11 @@ export function App() {
             }}
           />
 
-          <section className="panel knowledge-panel" id="candidate-evidence">
+          <section
+            className="panel knowledge-panel"
+            id="candidate-evidence"
+            tabIndex={-1}
+          >
             <div className="panel__header">
               <div>
                 <h2>Candidate documents & evidence</h2>
@@ -4026,7 +4081,11 @@ export function App() {
             </div>
           </section>
 
-          <section className="panel portal-panel" id="application-portal">
+          <section
+            className="panel portal-panel"
+            id="application-portal"
+            tabIndex={-1}
+          >
             <div className="panel__header">
               <div>
                 <h2>Reference ATS vertical slice</h2>
@@ -5166,6 +5225,7 @@ export function App() {
           <section
             className="panel communications-panel"
             id="communication-scheduling"
+            tabIndex={-1}
           >
             <div className="panel__header">
               <div>

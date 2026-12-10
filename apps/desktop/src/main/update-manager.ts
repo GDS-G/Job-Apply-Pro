@@ -19,9 +19,13 @@ export class UpdateManager {
     private readonly packaged: boolean,
     currentVersion: string,
     private readonly beforeInstall: () => Promise<void>,
+    disabledMessage?: string,
   ) {
     this.current = initialUpdateStatus(packaged, currentVersion);
-    if (!packaged) return;
+    if (!packaged) {
+      if (disabledMessage) this.current.message = disabledMessage;
+      return;
+    }
 
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;

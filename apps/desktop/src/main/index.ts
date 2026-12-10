@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { app, BrowserWindow, dialog, Notification, shell } from "electron";
@@ -172,14 +173,20 @@ app
         ? { pythonPath: process.env.JAP_PYTHON_PATH }
         : {}),
     });
+    const hasUpdateFeed =
+      app.isPackaged &&
+      existsSync(join(process.resourcesPath, "app-update.yml"));
     updateManager = new UpdateManager(
-      app.isPackaged,
+      hasUpdateFeed,
       app.getVersion(),
       async () => {
         await backendSupervisor?.prepareUpdate();
         notificationManager?.stop();
         quitRequested = true;
       },
+      app.isPackaged
+        ? "Automatic updates are unavailable for this private build. Install a separately verified newer build manually."
+        : undefined,
     );
     notificationManager = new DesktopNotificationManager(
       async () => {
@@ -271,7 +278,7 @@ app
     createMainWindow();
     // Supervisor publishes sanitized, ownership-aware failures itself.
     void backendSupervisor.start().catch(() => undefined);
-    void updateManager.check();
+    if (hasUpdateFeed) void updateManager.check();
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
