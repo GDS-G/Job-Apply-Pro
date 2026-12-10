@@ -2,6 +2,19 @@
 
 This guide applies to **Integrated Windows Private Alpha `v0.85.0-alpha.1`**, schema `20261108_0040`. The app brings together candidate profiles and documents, reviewed jobs and readiness, search and recurring preparation, employer handoff, reviewed application execution, scheduling, and separate final-submission review. It is a private Windows alpha. Source tests, package checks, actual installed-app tests, and authorized live-provider acceptance are different evidence; current results and known limits are recorded in the [readiness audit](production-readiness-audit.md).
 
+The current unsigned installer is available for controlled local evaluation. The
+[December 10 qualification record](architecture/2026-12-10-private-alpha-qualification.md)
+identifies the exact installer checksum and runtime source, passed local checks,
+pending outcomes and unrun release/provider tests. Installed evaluation has
+exercised a separate synthetic candidate/resume workspace, native document
+selection, protected key storage, verified backup and restore staging, graceful
+quit and data-preserving uninstall/reinstall. The ordinary installed shell
+starts and restarts through Windows Explorer with its synthetic profile
+preserved. Reopening the separate resume/backup fixture after reinstall was
+not run; the record distinguishes these outcomes and the host launch observation.
+Restore staging is not a completed physical
+restore, and none of these checks is a real-provider submission result.
+
 ## Start with local preparation
 
 1. Install **Job Apply Pro Private Alpha** using the isolated procedure below. Confirm the displayed build is `0.85.0-alpha.1` and leave browser capabilities disabled during initial local evaluation.

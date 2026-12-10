@@ -15,9 +15,19 @@ The private-alpha installer has a separate application/workspace identity and no
 update feed so it can be evaluated alongside an older installation. Browser,
 field-execution, and submission capabilities default to off. A local source or
 package pass does not establish current live-provider support, signing, or
-production readiness. Current qualification results belong in the
-[production-readiness audit](docs/production-readiness-audit.md); no historical
-test or package result automatically transfers to this candidate.
+production readiness. The current unsigned installer is available for controlled
+local evaluation. Current source validation passes 3,359 backend tests at 88.57%
+coverage and 1,101 desktop tests with two intentional package-only skips. Both
+backend smoke copies and the two delivered-runtime
+protocols pass; local installed-app evaluation exercised synthetic profile and
+document import, backup staging, graceful quit, and data-preserving reinstall.
+The ordinary installed shell also passes startup/restart and synthetic-profile
+persistence through Windows Explorer; reopening the separate import/backup test
+fixture after reinstall was not run.
+See the [current qualification record](docs/architecture/2026-12-10-private-alpha-qualification.md)
+and [production-readiness audit](docs/production-readiness-audit.md) for exact
+artifacts, completed checks, pending checks and limits. No historical test or
+package result automatically transfers to this candidate.
 
 The prior integrated source checkpoint remains preserved on
 `codex/complete-local-workflows-20261020` at `0.84.0-alpha.1`. Its

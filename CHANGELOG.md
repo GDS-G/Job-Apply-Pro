@@ -11,6 +11,9 @@ All notable changes follow Keep a Changelog conventions and Semantic Versioning.
 - Align installation guidance, requirements traceability, architecture decisions, and release acceptance with the integrated implementation.
 - Keep source, delivered-package, installed-Windows, signed-release, and live-provider results separate. Record current validation in the readiness audit rather than transferring older passes.
 - Keep browser capabilities, field execution, and submission disabled by default; a private-alpha package does not enable provider automation.
+- Fix browser packaging to stage one current full Chromium revision and qualify the explicit built/delivered browser bundle. Preserve optional SSL rejection-policy data required by the build Python's frozen standard library.
+- Fix local desktop navigation and private-alpha update status found during installed evaluation, then rebuild the current unsigned installer from runtime commit `50f6af5642d2dca84ca68580750bbb61b009d8e2`.
+- Record 3,359 backend tests passed at 88.57% combined coverage, 1,101 default desktop tests passed plus two intentional package-only skips, both backend smoke copies passed, and both delivered-runtime protocols passed. Installed local evaluation covers a synthetic profile/resume, native file selection, key protection, backup staging and database/protected-key preservation across uninstall/reinstall. Ordinary installed startup/restart and synthetic-profile persistence pass through Windows Explorer; reopening the separate resume/backup fixture after reinstall was not run. See the [qualification record](docs/architecture/2026-12-10-private-alpha-qualification.md) for exact scope.
 
 ## [0.84.0-alpha.1] - Source checkpoint
 

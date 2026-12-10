@@ -58,8 +58,9 @@ preserves the existing rejection/verification policy; the packaging fix does
 not disable certificate verification or replace the policy with a new trust
 configuration. The first packaged smoke exposed a missing-file error during
 `SSLContext` initialization. Its failed result remains distinct from the
-rebuilt candidate's subsequent qualification, which must complete before any
-package pass is recorded.
+rebuilt candidate's subsequent qualification. Both rebuilt backend smoke copies
+later passed as recorded in the [December 10 qualification record](../architecture/2026-12-10-private-alpha-qualification.md);
+the initial failure remains part of that history.
 
 ## Qualification and evidence
 

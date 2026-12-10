@@ -16,6 +16,20 @@ The private package uses `com.jobapplypro.desktop.privatealpha`, product name
 release configuration separate. Leave signing secrets absent for this unsigned
 private qualification; do not dispatch the signed-release workflow.
 
+The [December 10 qualification record](architecture/2026-12-10-private-alpha-qualification.md)
+now identifies runtime commit `50f6af5642d2dca84ca68580750bbb61b009d8e2`, the
+available unsigned installer and its SHA-256, 3,359 backend passes at 88.57%
+coverage, 1,101 desktop passes, both passed backend smokes, both passed
+delivered-runtime protocols, and the installed local checks. Actual reinstall
+preserves the separate fixture's database/protected-key hashes. Ordinary
+installed-shell startup/restart and synthetic-profile persistence pass through
+Windows Explorer; reopening the separate fixture after reinstall was not run.
+The earlier direct Codex-hosted launch encountered MSIX-virtualized AppData and
+existing redirect safety blocked that host path. Follow the qualification record's
+explicit pending/unrun rows rather than inferring full release acceptance from
+the procedure below. Physical restore was staged but not applied during the
+installed local smoke.
+
 1. Run the source/static/version/security gates below against the frozen
    candidate. Record exact command outcomes, warnings, dependency findings and
    any accepted limits. Re-run affected gates after fixes.
@@ -69,9 +83,9 @@ that optional data into the same frozen standard-library location. Preserve the
 existing verification policy; do not disable certificate verification to clear
 a smoke failure. The initial v0.85 packaged smoke failed during `SSLContext`
 initialization because the file was absent. Bundling the existing policy data
-addresses that packaging defect, but the rebuilt candidate still needs its own
-completed smoke result. Record the initial failure and final outcome separately
-in the current readiness evidence.
+addresses that packaging defect. The rebuilt built/delivered smoke runs passed
+as recorded in the current qualification evidence; retain the initial failure
+and its packaging correction as separate history.
 
 ## Historical v0.82 candidate-specific checks
 

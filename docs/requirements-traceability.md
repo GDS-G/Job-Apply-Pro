@@ -22,6 +22,17 @@ outcomes are recorded separately in the readiness audit and cannot be inferred
 from that checkpoint. Browser capabilities and production portal flags remain
 off by default.
 
+The current v0.85 qualification independently passes all 3,359 backend tests
+across 143 modules at 88.57% combined coverage, 1,101 desktop tests with two
+intentional package-only skips, both backend smoke copies and both delivered
+protocols. Installed local profile/document/backup staging and preserved
+database/protected-key hashes across uninstall/reinstall have been exercised.
+Ordinary installed-shell startup/restart and synthetic-profile persistence pass
+through Windows Explorer; reopening the separate resume/backup fixture after
+reinstall was not run. The
+[current qualification record](architecture/2026-12-10-private-alpha-qualification.md)
+retains exact artifacts and unrun physical/provider tests.
+
 The private alpha still lacks authorized live-provider acceptance. Search
 pagination, broader custom/repeated form handling, full-posting preparation from
 new discoveries, background/restart-safe unattended execution, delivery/bounce
