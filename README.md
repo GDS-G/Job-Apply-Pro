@@ -2,14 +2,27 @@
 
 Job Apply Pro is a local-first Windows desktop application for coordinating job discovery, qualification, application workflows, and durable tracking. The product keeps deterministic state, security, validation, and browser control around bounded AI-assisted tasks.
 
-## Integrated local workflows source checkpoint
+## Integrated Windows Private Alpha
 
-The current integrated source is preserved on `codex/complete-local-workflows-20261020`
-at version `0.84.0-alpha.1`. It includes saved jobs and readiness, search and recurring
-preparation, employer handoff, reviewed application execution, scheduling, and separate
-final submission. See the [source checkpoint record](docs/architecture/2026-11-29-source-checkpoint.md)
-for implementation scope, validation evidence, documentation gaps, and release limits.
-Current installer, signing, and authorized live-provider qualification remain pending.
+The active candidate is **Integrated Windows Private Alpha `v0.85.0-alpha.1`**,
+using schema `20261108_0040`. It brings the integrated saved-job, readiness, search,
+recurring-preparation, employer-handoff, reviewed form execution, scheduling, and
+separate final-submission workflows into one versioned Windows validation build.
+See [ADR-0119](docs/adr/0119-integrated-windows-private-alpha.md), the
+[user guide](docs/user-guide.md), and the [release runbook](docs/release-runbook.md).
+
+The private-alpha installer has a separate application/workspace identity and no
+update feed so it can be evaluated alongside an older installation. Browser,
+field-execution, and submission capabilities default to off. A local source or
+package pass does not establish current live-provider support, signing, or
+production readiness. Current qualification results belong in the
+[production-readiness audit](docs/production-readiness-audit.md); no historical
+test or package result automatically transfers to this candidate.
+
+The prior integrated source checkpoint remains preserved on
+`codex/complete-local-workflows-20261020` at `0.84.0-alpha.1`. Its
+[November 29 record](docs/architecture/2026-11-29-source-checkpoint.md) retains
+the earlier source evidence and release limitations.
 
 ## Historical Reviewed LinkedIn Job Identity build
 

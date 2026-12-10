@@ -128,6 +128,14 @@ it("revalidates exact content before one backend admission", async () => {
     },
   );
 });
+it("keeps review line breaks and tabs while removing control and bidi characters", async () => {
+  preview.summary_text = "First\tvalue\nSecond\u0000\u0085\u202erow";
+  seal();
+  expect(await invoke()).toBeNull();
+  const detail = electron.confirm.mock.calls[0]![1].detail;
+  expect(detail).toContain("First\tvalue\nSecond   row");
+  expect(client.submitFinalApplication).not.toHaveBeenCalled();
+});
 it("rejects subframes and extra keys without opening a dialog", async () => {
   await expect(
     invoke("preview", input, { ...event, senderFrame: {} }),

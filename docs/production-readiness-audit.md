@@ -4,7 +4,17 @@
 
 This audit maps the documented Phase 12 exit criteria to direct evidence. It deliberately distinguishes source completion, packaged-candidate validation, signed-release validation, and authorized live-integration validation.
 
-The active source milestone is **Reviewed LinkedIn Job Identity `v0.82.0-alpha.1`**. Browser observations carry at most 50 bounded visible H1-H3 records and bind them into the page fingerprint. A read-only review accepts only the exact active LinkedIn takeover session, allowed origin, stored and freshly matching URL/fingerprint, `JOB_DETAIL`/`JOB_EXTRACTION` classification, canonical `/jobs/view/<positive id>` HTTPS URL, and one visible bounded H1. It returns a fingerprint-bound identity and performs no browser mutation, job import, persistence, login or submission. Schema remains `20260915_0030`.
+The active candidate is **Integrated Windows Private Alpha `v0.85.0-alpha.1`**, schema `20261108_0040`. It packages the integrated local discovery, readiness, recurring preparation, employer-handoff, reviewed application, scheduling and final-review workflows under one current build identity. [ADR-0119](adr/0119-integrated-windows-private-alpha.md) and the [release runbook](release-runbook.md) define this qualification.
+
+### Current candidate evidence status
+
+Source/static/dependency checks, backend and delivered-package smokes, package-only protocols, installer hashes/signatures, and installed-Windows outcomes must be recorded for the exact current candidate. At this documentation baseline these checks are pending; no fresh pass or current artifact hash is asserted. The November 9 source audit (3,359 backend tests, 88.57% coverage, 1,089 desktop tests) remains historical evidence for the integrated source checkpoint, not a current v0.85 package result.
+
+The private-alpha package uses a separate application/workspace identity and no update feed. Browser, field-execution and submission capabilities default to off. It can be qualified locally without a signing certificate; signed production publication, update/rollback and authorized live-provider acceptance remain separate.
+
+### Historical v0.82 audit basis
+
+The historical source milestone was **Reviewed LinkedIn Job Identity `v0.82.0-alpha.1`**. Its heading/identity boundary used schema `20260915_0030`; the following source and package results apply only to that historical candidate.
 
 Exact source checkpoint `a5a0014c4d10c137e45b9b8862d332377df39fb1` passes 1,991 backend tests at 86.58% coverage across 18,319 statements and 535 default desktop tests with two package-only opt-ins skipped. Ruff lint/format passes 243 files; strict mypy passes 211 source/test/helper files. Package Prettier, oxlint, TypeScript, shared-contract build/test declaration, the production Electron build, both dependency audits and the changed-content marker scan pass. Pip-audit skips only the unpublished editable local backend at `0.82.0a1`. Package-source checkpoint `6146df73a257cd6029cb081cb73ea2ee7a5bd1b6` passes both packaged-backend smokes and both installer-delivered protocols with byte-identical backend and worker copies. No v0.81 package, signing, physical-machine or live-provider result transfers. Protected integration, trusted signing, physical installed-Windows behavior, signed update/rollback and authorized live-provider results remain separate external gates. This alpha is not production-ready or feature-complete.
 
@@ -707,7 +717,7 @@ PR #44 validated exact final release head `0590449f67775e7ad749ba833c82b6d09b702
 
 ## Current release classification
 
-`Reviewed Browser Submission Reconciliation v0.78.0-alpha.1` is the active Windows alpha milestone. Exact local full-source validation passes at checkpoint `bc27a4a50583d11c2606929b129f15dd24dbfb2e`, and exact unsigned-package validation passes from candidate checkpoint `6d53dffcc08f672ad799a6a05b77481cd03abfb5`. Protected integration, signing, installed Windows key-store/dialog/interruption validation, signed update/rollback, authorized live Greenhouse acceptance, secure profile erasure/provider logout, automated retention, additional effect-family reconciliation, delivery/calendar reconciliation, and broader named-portal implementation remain. This is not a production-ready or feature-complete release. The remaining product work is tracked in `docs/requirements-traceability.md`; no portal catalog entry may set `production_enabled=true`, and no signed release workflow may be dispatched until the relevant controls and authorization exist.
+`Integrated Windows Private Alpha v0.85.0-alpha.1` is the current Windows alpha candidate. Its current qualification record belongs at the top of this audit and must identify the exact source and delivered artifacts. The earlier v0.78 and v0.82 results are historical. A successful private-alpha build does not complete current-provider validation, installed-Windows failure acceptance, trusted signing, signed update/rollback, protected integration, or the remaining feature scope in `docs/requirements-traceability.md`. Portal definitions remain production-disabled with no live-validated page types until the relevant evidence and authorization exist. This is not a feature-complete production release.
 
 ### Calendar Interview Awareness release classification (historical)
 

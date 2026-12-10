@@ -1,9 +1,15 @@
+import ssl
 from importlib.metadata import distribution
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 repo_root = Path.cwd()
+# Some approved Python distributions extend SSLContext with a rejection policy
+# stored beside ssl.py. Preserve that data in the same frozen stdlib location;
+# do not disable verification or silently discard the runtime's trust policy.
+ssl_policy = Path(ssl.__file__).with_name("codex-rejected-cas.pem")
+ssl_policy_datas = [(str(ssl_policy), ".")] if ssl_policy.is_file() else []
 playwright_datas, playwright_binaries, playwright_hidden = collect_all("playwright")
 reportlab_datas, reportlab_binaries, reportlab_hidden = collect_all("reportlab")
 pdfium_datas, pdfium_binaries, pdfium_hidden = collect_all("pypdfium2")
@@ -24,6 +30,7 @@ analysis = Analysis(
     pathex=[str(repo_root / "backend" / "src")],
     binaries=[*playwright_binaries, *reportlab_binaries, *pdfium_binaries],
     datas=[
+        *ssl_policy_datas,
         (str(repo_root / "backend" / "alembic.ini"), "."),
         (str(repo_root / "backend" / "migrations"), "migrations"),
         *playwright_datas,

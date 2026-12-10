@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from job_apply_pro.domain.browser import (
     BrowserAuthorityContext,
     BrowserProfileSnapshot,
+    BrowserProfileState,
     BrowserSessionSnapshot,
     BrowserSessionState,
     BrowserStructuredJobPosting,
@@ -89,7 +90,7 @@ class Browser:
             created_at=now,
             updated_at=now,
         )
-        self.profile = self.profile.model_copy(update={"state": "ACTIVE"})
+        self.profile = self.profile.model_copy(update={"state": BrowserProfileState.ACTIVE})
         return self.session
 
     def get_session(self, session_id: str) -> BrowserSessionSnapshot:
@@ -109,8 +110,8 @@ class Browser:
 
     def stop(self, session_id: str) -> BrowserSessionSnapshot:
         assert self.session and self.session.id == session_id
-        self.session = self.session.model_copy(update={"state": "STOPPED"})
-        self.profile = self.profile.model_copy(update={"state": "AVAILABLE"})
+        self.session = self.session.model_copy(update={"state": BrowserSessionState.STOPPED})
+        self.profile = self.profile.model_copy(update={"state": BrowserProfileState.AVAILABLE})
         return self.session
 
 

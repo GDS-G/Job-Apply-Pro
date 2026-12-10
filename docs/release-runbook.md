@@ -1,6 +1,79 @@
 # Windows release and rollback runbook
 
-## v0.82 candidate-specific checks
+## v0.85 private-alpha qualification
+
+The active candidate is **Integrated Windows Private Alpha `v0.85.0-alpha.1`**,
+schema `20261108_0040`. Freeze one source commit after dependency/security
+maintenance, then record current source, package, and installed-app outcomes in
+the [production-readiness audit](production-readiness-audit.md). Historical
+v0.84 source counts, the November 7 portable validation package, and v0.82 NSIS
+hashes do not qualify this candidate.
+
+The private package uses `com.jobapplypro.desktop.privatealpha`, product name
+**Job Apply Pro Private Alpha**, a separate workspace identity, output directory
+`release/private-alpha`, and no update feed. Its expected installer is
+`Job-Apply-Pro-Private-Alpha-0.85.0-alpha.1-x64.exe`. Keep the ordinary signed
+release configuration separate. Leave signing secrets absent for this unsigned
+private qualification; do not dispatch the signed-release workflow.
+
+1. Run the source/static/version/security gates below against the frozen
+   candidate. Record exact command outcomes, warnings, dependency findings and
+   any accepted limits. Re-run affected gates after fixes.
+2. Run `pnpm package:private-alpha` to provision the frozen backend, browser
+   worker, full Chromium runtime, desktop and private NSIS package. Verify the
+   delivered browser executable, not just a developer's cached headless shell.
+3. Run `scripts/test_packaged_backend.ps1` against the built backend and again
+   with `-BackendDirectory release/private-alpha/win-unpacked/resources/backend`.
+   Run the package-only supervisor and recovery-controller protocols against
+   the delivered executable. Record artifact sizes, SHA-256 values, and
+   Authenticode status; compare built/delivered backend and worker bytes.
+4. Install the private candidate side by side in a separate directory. Confirm
+   its own empty workspace, build label, backend readiness, default-off
+   capabilities and absent update feed. Exercise local profile/document/job
+   preparation and tracking using controlled data. Close/reopen, backup and
+   recovery checks must preserve data and ownership boundaries.
+5. Record native dialogs, Windows key protection, notifications/accessibility,
+   browser availability, network loss, database lock, write denial/storage
+   pressure, sleep/resume and uninstall/reinstall only when actually tested.
+   Unrun rows remain open. Never replace an existing user workspace or clear a
+   recovery barrier to obtain a pass.
+6. Keep live accounts, provider approval, final real-application submission,
+   signed updates and rollback as separate acceptance. Begin a provider pilot
+   only after the isolated package boundary works.
+
+The source includes seven-board reviewed discovery/import and application
+machinery, but live markup, account state, quick/full entry, employer redirects,
+uploads and final confirmation must each be validated per provider. Refer to
+[provider readiness gates](architecture/2026-11-08-provider-readiness-gates.md)
+and [ADR-0119](adr/0119-integrated-windows-private-alpha.md).
+
+### Browser and SSL packaging checks
+
+`build_browser.ps1` provisions Chromium into a fresh ignored
+`artifacts/browser-runtime-staging-<id>` directory and verifies its full browser
+executable before promotion to `apps/desktop/browser-dist`. The previous build
+cache is retained recoverably as `artifacts/browser-runtime-previous-<id>`;
+historical browser revisions must not be included in the delivered bundle.
+Build targets must remain resolved inside the repository and must not be
+reparse points. A failed new build is not permission to use an unrelated cache
+as acceptance evidence.
+
+The packaged-backend smoke sets `PLAYWRIGHT_BROWSERS_PATH` to the matching
+built or installer-delivered bundle. Confirm that both smoke invocations use
+their intended browser files instead of the workstation's default Playwright
+cache. The second invocation qualifies the actual delivered copy.
+
+When the selected build Python distribution's `ssl.py` requires the adjacent
+`codex-rejected-cas.pem` rejection policy, the PyInstaller specification carries
+that optional data into the same frozen standard-library location. Preserve the
+existing verification policy; do not disable certificate verification to clear
+a smoke failure. The initial v0.85 packaged smoke failed during `SSLContext`
+initialization because the file was absent. Bundling the existing policy data
+addresses that packaging defect, but the rebuilt candidate still needs its own
+completed smoke result. Record the initial failure and final outcome separately
+in the current readiness evidence.
+
+## Historical v0.82 candidate-specific checks
 
 For Reviewed LinkedIn Job Identity `v0.82.0-alpha.1`, freeze one source checkpoint and prove that the browser observer records only bounded visible H1-H3 text and binds it into the page fingerprint. Exercise an exact LinkedIn supervised takeover on a recognized `JOB_DETAIL`/`JOB_EXTRACTION` page with a query-free, fragment-free HTTPS URL matching `/jobs/view/<positive decimal id>` and exactly one visible H1. Verify the review returns only the canonical URL, external ID, normalized title, run/session/page identifiers, observation timestamp, fixed notice, and deterministic review fingerprint. Prove the service performs no browser action and persists no job or page content. Inject changed URL/fingerprint, wrong portal or classification, active/stopped sessions, foreign origin, nondefault port, embedded credentials, query, fragment, alternate or zero-prefixed path, missing/duplicate H1, overlong heading, malformed UUID, and renderer result mismatch; all must fail closed. Re-run the historical supervised-link, Greenhouse, reconciliation, restore, packaging, and delivered-runtime gates. Do not use a live account as fixture evidence, transfer v0.81 package results, or enable a production portal.
 
@@ -42,7 +115,7 @@ For Reviewed Browser Navigation Reconciliation `v0.76.0-alpha.1`, verify the fro
 
 Exact source checkpoint `22435b2847ad481e5423c0a97767e85f9cc4f410` passes 1,909 backend tests at 86.64% coverage across 17,636 statements and 516 default desktop tests with two explicit package-only opt-ins skipped. Candidate checkpoint `00effd641a928fe33f69d8b70baae939d2319214` passes both packaged-backend smokes and the 2/2 delivered supervisor/recovery protocols. The local NSIS candidate remains unsigned; use the readiness-audit hashes and never treat this evidence as permission to publish.
 
-## Release prerequisites
+## Signed-publication prerequisites
 
 - Clean protected release branch and version synchronized across `VERSION`, `build.json`, Python, npm packages, UI, health responses, and changelog.
 - Node 24, pnpm 11, Python 3.12, supported Windows runner, and frozen dependency lock.
@@ -81,7 +154,7 @@ Credentials are never accepted through chat, issues, pull requests, source files
 - A live catalog entry remains `production_enabled=false` until the specific account, allowed actions, provider terms, test window, owner, and stop conditions are recorded and approved. Owning an account is not by itself permission to automate the provider.
 - Final application submission, outbound mail, and calendar mutations retain their existing explicit-review, fingerprint, idempotency, and confirmation requirements.
 
-## Candidate validation
+## Standard package validation for signed-release preparation
 
 Run from the repository root:
 
@@ -182,7 +255,7 @@ Forward database restore preserves current rows and their dependency closure acr
 
 ## Signed publication
 
-1. Once signing and acceptance prerequisites above are satisfied, tag the exact approved commit `v0.80.0-alpha.1` and push the tag, or dispatch **Signed Windows Release** for that ref. Do not tag or dispatch an unsigned candidate as a production release.
+1. Once signing and acceptance prerequisites above are satisfied, tag the exact approved commit using the version in `VERSION` and push that tag, or dispatch **Signed Windows Release** for that ref. A private-alpha qualification does not authorize tagging or publishing a signed production candidate.
 2. The workflow tests, builds, requires the certificate, signs the NSIS installer, generates an SPDX JSON SBOM, verifies Authenticode, creates SHA-256 checksums and dependency inventories, and only then publishes a prerelease.
 3. Download the published installer on a clean supported Windows workstation. Verify `Get-AuthenticodeSignature` reports `Valid`, the subject is the expected publisher, and the SHA-256 value matches `SHA256SUMS.txt`.
 4. Install, launch, perform the smoke workflow, and confirm the update metadata resolves to the same signed artifact.

@@ -164,6 +164,8 @@ export class RuntimeCapabilityStore {
       capabilities: command.capabilities,
     };
     const temporary = `${this.path}.${randomUUID()}.tmp`;
+    let writeFailed = false;
+    let writeError: unknown;
     try {
       writeFileSync(temporary, JSON.stringify(next) + "\n", {
         encoding: "utf8",
@@ -173,13 +175,23 @@ export class RuntimeCapabilityStore {
       if (JSON.stringify(this.read()) !== JSON.stringify(prior))
         throw new Error("Runtime settings changed during save.");
       renameSync(temporary, this.path);
-    } finally {
-      try {
-        unlinkSync(temporary);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    } catch (error) {
+      writeFailed = true;
+      writeError = error;
+    }
+    try {
+      unlinkSync(temporary);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        if (writeFailed)
+          throw new AggregateError(
+            [writeError, error],
+            "Runtime settings save and temporary-file cleanup failed.",
+          );
+        throw error;
       }
     }
+    if (writeFailed) throw writeError;
     return next;
   }
 }

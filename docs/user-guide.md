@@ -1,6 +1,32 @@
 # Job Apply Pro user guide
 
-This guide applies to Reviewed LinkedIn Job Identity `v0.82.0-alpha.1`. This is an alpha milestone, not a production-ready signed release. On an already captured LinkedIn `JOB_DETAIL` page, choose **Review job identity** to request a fresh read-only proof. The card appears only when the backend still sees the same takeover session, exact URL, page fingerprint, job-detail classification, canonical `/jobs/view/<positive id>` path, and one visible bounded H1. It displays the normalized title, job ID, canonical URL, and shortened review fingerprint. It does not sign in, click, type, import or save the job, read a password, solve MFA/CAPTCHA, or submit an application. If the page changed, has tracking parameters or a fragment, uses another path, or contains zero or multiple H1 headings, capture a stable canonical page before trying again. Production portals remain disabled; controlled fixtures are not live-provider compatibility or legal/terms approval.
+This guide applies to **Integrated Windows Private Alpha `v0.85.0-alpha.1`**, schema `20261108_0040`. The app brings together candidate profiles and documents, reviewed jobs and readiness, search and recurring preparation, employer handoff, reviewed application execution, scheduling, and separate final-submission review. It is a private Windows alpha. Source tests, package checks, actual installed-app tests, and authorized live-provider acceptance are different evidence; current results and known limits are recorded in the [readiness audit](production-readiness-audit.md).
+
+## Start with local preparation
+
+1. Install **Job Apply Pro Private Alpha** using the isolated procedure below. Confirm the displayed build is `0.85.0-alpha.1` and leave browser capabilities disabled during initial local evaluation.
+2. Create or select the intended candidate. Import a resume, review extracted claims against the original document, correct them, and lock only facts you approve for applications.
+3. Review a complete posting and save it for that candidate. Public Greenhouse discovery and supervised captured-board imports are different entry points; saving a search snippet alone does not create an application.
+4. In the selected application's workspace, review source requirements and findings, then choose the exact immutable resume version. Changed source evidence, document bytes, or answers require a new review.
+5. Prepare and inspect answers or tailored documents. Use local tracking and backup/recovery controls before attempting provider execution.
+
+## Integrated search and application limits
+
+The seven configured board adapters are LinkedIn, Indeed, Dice, CareerBuilder, Monster, Glassdoor, and ZipRecruiter. Greenhouse public discovery and employer/ATS routes such as Workday and Taleo have separate contracts. A catalog entry or local fixture pass does not establish support for the provider's current website.
+
+Reviewed saved searches capture a bounded first page. Additional pages are reported as unauthorized/truncated; missing filter evidence remains unknown. Recurring read-only searches retain results, and explicit local preparation keeps their candidate/job provenance. A prepared listing still needs a full posting and current readiness before it can become an authorized application.
+
+Provider setup opens the selected isolated application browser profile for direct user sign-in. The app does not collect passwords. Account setup, browser capabilities, application readiness, exact employer destination binding, application authority, scheduled continuation, and final submission are separate reviews. Login, security codes, challenges, legal attestations, unknown controls, changed evidence, and uncertain results can stop the flow for user intervention.
+
+**Browser capability settings** distinguish active settings from settings saved for the next start. Saving a selection does not restart the app or grant an existing workflow new authority. Defaults are off; keep them off until the relevant provider test is authorized. Disabling a next-start setting is not an emergency stop; pause or stop the active workflow first.
+
+An application grant can execute only its reviewed answers, pinned resume and supported non-final steps within its limits. A scheduled grant invokes an already approved application while the app remains open. Closing/restarting the app does not silently restore execution authority. Neither recurring discovery nor a saved schedule approves newly discovered jobs, and scheduled continuation never includes final submission.
+
+Final submission has its own exact native review and one-use receipt. An uncertain result must be inspected or reconciled without replaying the submission. Validation should stop at final review; a real submission is a separate deliberate application decision.
+
+## LinkedIn identity review
+
+On an already captured LinkedIn `JOB_DETAIL` page, **Review job identity** returns a read-only title, provider job ID, canonical URL and evidence fingerprint. Structured-posting review and local saving are distinct later actions. Changed pages or ambiguous identity require capture and review again. This identity review alone neither saves nor applies for the job.
 
 ## Guided selected-application workspace
 
@@ -34,26 +60,27 @@ These explicit actions make public read-only requests. Candidate details and doc
 
 ## Review saved job readiness
 
-Select an imported Greenhouse application in the queue and open **Reviewed job readiness**. Choose **Load saved job evidence**, read the exact source lines and classify selected requirements as mandatory, preferred or ambiguous. Preview and approve the requirement set. The app does not infer missing employer requirements or certify that your selection is complete.
+Select an imported application from a supported immutable reviewed source in the queue and open **Reviewed job readiness**. Greenhouse, LinkedIn, and supported captured-board imports retain their own source contracts. Choose **Load saved job evidence**, read the exact source lines and classify selected requirements as mandatory, preferred or ambiguous. Preview and approve the requirement set. The app does not infer missing employer requirements or certify that your selection is complete.
 
 For every requirement, review a supported, contradicted or unknown finding. Supported/contradicted findings need current locked claims approved for applications from the same candidate profile. Unknown findings have no asserted evidence. Missing, corrupted or superseded source documents cannot support a claim.
 
 Review coverage separately from eligibility. No mandatory criteria, any ambiguous criterion or unsupported mandatory evidence prevents eligibility clearance. Saving an assessment is not permission to continue; explicitly approve eligible findings before selecting a resume. Then preview the recommendations and approve one exact immutable version in the native dialog.
 
-Changes to requirements, claims, source evidence, resume metadata or bytes require fresh review. A historical **Documents selected** state may remain after current readiness becomes **Stale**; it is not current upload authority. This panel never opens, fills or submits an application. Other portals and saved-source replacement remain unsupported by this review slice.
+Changes to requirements, claims, source evidence, resume metadata or bytes require fresh review. A historical **Documents selected** state may remain after current readiness becomes **Stale**; it is not current upload authority. This panel never opens, fills or submits an application. Application launch and execution require their own current reviews and supported source contract; saved-source replacement is not implicit.
 
 ## Install and start
 
-The packaged browser runtime includes `resources/backend/job-apply-pro-browser-worker.exe`. Do not delete, rename or replace it independently. The app launches it hidden in an isolated profile; it does not use an existing personal browser profile or system Python. If the worker is missing or cannot start, repair/reinstall the matching complete package. Do not download a similarly named executable from another source. Normal packaged operation uses installed Microsoft Edge; automated package tests use controlled Playwright Chromium and local fixtures. Those tests do not validate real portals.
+The packaged browser runtime includes `resources/backend/job-apply-pro-browser-worker.exe` and matching Chromium files under `resources/playwright-browsers`. Do not delete, rename or replace these independently. The app uses an isolated application browser profile and the bundled backend rather than system Python. The worker is hidden, while enabled supervised provider browsers are visible. If a runtime is missing, repair/reinstall the matching complete package.
 
-When explicitly using Chromium, its matching Playwright browser must already be installed. Frozen Windows workers use `%LOCALAPPDATA%\ms-playwright` by default and preserve an explicit `PLAYWRIGHT_BROWSERS_PATH` override. No browser is downloaded automatically by the app; a missing executable is a recoverable installation/configuration error, not permission to use another personal browser profile.
+The packaged supervisor points Playwright at the bundled browser directory and defaults to Chromium. Supported Chrome/Edge selections still require their installed browser channel. The app does not download a replacement browser at startup or adopt a personal profile. Browser provisioning occurs during packaging, and controlled browser fixtures do not prove current provider compatibility.
 
-1. For production use, wait for a published signed installer. The local `Job-Apply-Pro-0.80.0-alpha.1-x64.exe` development-candidate filename does not prove signing or successful acceptance. Consult the readiness audit for the exact version's build, signature status, hashes, and limitations. Test unsigned candidates only on an isolated development workstation.
-2. For a future signed release, compare the Authenticode publisher and checksum with its release record; do not assume that a GitHub account name is the certificate subject. Do not proceed with production installation if its signature is invalid or its publisher is unexpected.
-3. Choose a per-user installation directory and start Job Apply Pro.
-4. The first start creates an OS-protected encryption key, migrates the local database, and starts the bundled loopback backend. Python and Node are not required.
+1. Locate `release/private-alpha/Job-Apply-Pro-Private-Alpha-0.85.0-alpha.1-x64.exe` and compare its SHA-256/signature status with the current readiness record. A filename alone does not establish a successful build or test. An unsigned private candidate is for the controlled evaluation described by that record.
+2. Use a separate installation directory and start **Job Apply Pro Private Alpha**. This package uses application ID `com.jobapplypro.desktop.privatealpha`, its own application/workspace identity, and no update feed. Preserve the older installation and its workspace; do not copy its database, browser profile or encryption key into the alpha.
+3. First start creates the alpha's OS-protected key, migrates its own database, and starts its authenticated bundled loopback backend. Confirm the build and backend readiness before importing a synthetic or deliberately selected test document. Python and Node are not required on the target machine.
+4. Close and reopen the alpha normally, confirm its local records survive, and verify a backup before using important candidate data. Quit waits for owned backend processes. Uninstall retains application data; do not delete retained data merely to clear a recovery hold.
+5. For a future signed release, verify the expected Authenticode publisher and checksum, then complete signed update/rollback acceptance. Private-alpha installation does not satisfy those release gates.
 
-The packaged browser runtime uses Microsoft Edge. Keep Windows and Edge supported and updated.
+Keep Windows and any selected installed browser channel supported and updated. The private-alpha package's separate identity is for side-by-side evaluation, not a way to bypass restore admission in an existing workspace.
 
 ## Startup, shutdown and restore safety
 

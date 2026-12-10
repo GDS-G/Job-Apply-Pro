@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "job-apply-pro-backend"
-version = "0.84.0a1"
+version = "0.85.0a1"
 description = "Local Job Apply Pro API and workflow service"
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
@@ -15,8 +15,8 @@ dependencies = [
   "httpx>=0.28,<1",
   "jsonschema>=4.26,<5",
   "playwright>=1.58,<2",
-  "pillow>=12.3,<13",
-  "pypdf>=6.16.1,<7",
+  "pillow>=13,<14",
+  "pypdf>=6.21.4,<7",
   "pypdfium2>=5.12,<6",
   "python-docx>=1.2,<2",
   "python-multipart>=0.0.22,<1",

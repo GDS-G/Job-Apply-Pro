@@ -19,6 +19,19 @@ $browserWorker = Join-Path (Split-Path -Parent $backend) "job-apply-pro-browser-
 if (-not (Test-Path -LiteralPath $browserWorker -PathType Leaf)) {
     throw "Packaged browser worker executable was not found beside the backend"
 }
+# Prove the delivered browser, rather than accidentally passing with the
+# developer's machine-wide Playwright cache. Built and delivered layouts differ.
+$browserRuntimeCandidates = @(
+    (Join-Path (Split-Path -Parent $bundleRoot) "playwright-browsers"),
+    (Join-Path (Split-Path -Parent (Split-Path -Parent $bundleRoot)) "browser-dist")
+)
+$browserRuntime = $browserRuntimeCandidates | Where-Object {
+    Test-Path -LiteralPath $_ -PathType Container
+} | Select-Object -First 1
+if ($null -eq $browserRuntime) {
+    throw "Bundled Playwright browser runtime was not found beside the package"
+}
+$env:PLAYWRIGHT_BROWSERS_PATH = $browserRuntime
 if ([string]::IsNullOrWhiteSpace($PythonPath)) {
     $localPython = Join-Path $repoRoot ".venv-dev\Scripts\python.exe"
     $PythonPath = if (Test-Path -LiteralPath $localPython -PathType Leaf) { $localPython } else { "python" }

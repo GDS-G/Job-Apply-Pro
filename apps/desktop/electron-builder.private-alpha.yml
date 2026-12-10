@@ -1,0 +1,11 @@
+extends: ./electron-builder.yml
+appId: com.jobapplypro.desktop.privatealpha
+productName: Job Apply Pro Private Alpha
+directories:
+  output: ../../release/private-alpha
+extraMetadata:
+  name: job-apply-pro-private-alpha
+  productName: Job Apply Pro Private Alpha
+win:
+  artifactName: Job-Apply-Pro-Private-Alpha-${version}-${arch}.${ext}
+publish: null

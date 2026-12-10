@@ -178,6 +178,26 @@ describe("exact native employer review", () => {
     expect(await invoke("bind-reviewed", bindInput)).toBeNull();
     expect(client.approveEmployerBinding).not.toHaveBeenCalled();
   });
+  it.each(["employer\u0000spoof", "employer\u009fspoof"])(
+    "rejects control characters in reviewed employer identity",
+    async (employer) => {
+      await expect(
+        invoke("bind-reviewed", { ...bindInput, employer }),
+      ).rejects.toThrow();
+      expect(electron.confirm).not.toHaveBeenCalled();
+      expect(client.previewEmployerBinding).not.toHaveBeenCalled();
+    },
+  );
+  it("removes control characters from native employer display text", async () => {
+    client.listWorkflows.mockResolvedValue([
+      { ...workflow, title: "Engineer\u0000\u009frole" },
+    ]);
+    expect(await invoke()).toBeNull();
+    expect(electron.confirm.mock.calls[0]![1].message).toContain(
+      "Engineer  role",
+    );
+    expect(client.launchEmployerHandoff).not.toHaveBeenCalled();
+  });
   it("uses exact backend binding revision/fingerprint for native approval", async () => {
     electron.confirm.mockResolvedValue({ response: 1 });
     await invoke("bind-reviewed", bindInput);

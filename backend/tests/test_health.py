@@ -16,8 +16,8 @@ def test_health_reports_current_build(monkeypatch: pytest.MonkeyPatch, environme
     assert response.json() == {
         "status": "ok",
         "service": "job-apply-pro-backend",
-        "version": "0.84.0-alpha.1",
-        "build": "Reviewed LinkedIn Saved Jobs and Readiness",
+        "version": "0.85.0-alpha.1",
+        "build": "Integrated Windows Private Alpha",
         "environment": environment,
     }
 

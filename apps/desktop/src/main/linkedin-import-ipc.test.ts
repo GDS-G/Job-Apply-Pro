@@ -67,6 +67,8 @@ describe("reviewed LinkedIn local save", () => {
     { ...input, content_fingerprint: "f".repeat(64) },
     { ...input, run_id: "not-a-uuid" },
     { ...input, page_fingerprint: "a".repeat(64) },
+    { ...input, workflow_id: "workflow\u0000injection" },
+    { ...input, workflow_id: "workflow\u009finjection" },
   ])(
     "rejects malformed/extra input before reads or mutation: %j",
     async (value) => {

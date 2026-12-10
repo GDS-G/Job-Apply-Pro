@@ -1,7 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   RuntimeCapabilityStore,
   capabilityEnvironment,
@@ -20,6 +21,7 @@ function fixture() {
   };
 }
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
 });
@@ -60,6 +62,47 @@ it("fences stale revisions without changing the file", () => {
   expect(() =>
     store.save({ expected_revision: 0, capabilities: disabledCapabilities() }),
   ).toThrow(/changed/);
+  expect(readFileSync(path, "utf8")).toBe(before);
+});
+it("preserves prior settings and cleans temporary output after a competing revision", () => {
+  const { store, path, root } = fixture();
+  const prior = store.save({ expected_revision: 0, capabilities: enabled() });
+  const before = readFileSync(path, "utf8");
+  vi.spyOn(store, "read")
+    .mockReturnValueOnce(prior)
+    .mockReturnValueOnce({ ...prior, revision: 2 });
+  expect(() =>
+    store.save({ expected_revision: 1, capabilities: disabledCapabilities() }),
+  ).toThrow("Runtime settings changed during save.");
+  expect(readFileSync(path, "utf8")).toBe(before);
+  expect(fs.readdirSync(root)).toEqual(["runtime-capabilities.json"]);
+});
+it("retains both save and cleanup failures without masking either error", () => {
+  const { store, path, root } = fixture();
+  const prior = store.save({ expected_revision: 0, capabilities: enabled() });
+  const before = readFileSync(path, "utf8");
+  vi.spyOn(store, "read")
+    .mockReturnValueOnce(prior)
+    .mockImplementationOnce(() => {
+      const name = fs.readdirSync(root).find((name) => name.endsWith(".tmp"));
+      expect(name).toBeDefined();
+      const temporary = join(root, name!);
+      fs.unlinkSync(temporary);
+      fs.mkdirSync(temporary);
+      return { ...prior, revision: 2 };
+    });
+  let actual: unknown;
+  try {
+    store.save({ expected_revision: 1, capabilities: disabledCapabilities() });
+  } catch (error) {
+    actual = error;
+  }
+  expect(actual).toBeInstanceOf(AggregateError);
+  expect((actual as AggregateError).errors).toHaveLength(2);
+  expect((actual as AggregateError).errors[0]).toEqual(
+    new Error("Runtime settings changed during save."),
+  );
+  expect((actual as AggregateError).errors[1]).toHaveProperty("code");
   expect(readFileSync(path, "utf8")).toBe(before);
 });
 it.each([

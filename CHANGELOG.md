@@ -2,6 +2,27 @@
 
 All notable changes follow Keep a Changelog conventions and Semantic Versioning.
 
+## [0.85.0-alpha.1] - Unreleased
+
+### Integrated Windows Private Alpha
+
+- Give the complete integrated local workflow source one build name and synchronized release identity; schema remains `20261108_0040`.
+- Package a private Windows alpha with a separate application/workspace identity and no update feed for isolated side-by-side evaluation.
+- Align installation guidance, requirements traceability, architecture decisions, and release acceptance with the integrated implementation.
+- Keep source, delivered-package, installed-Windows, signed-release, and live-provider results separate. Record current validation in the readiness audit rather than transferring older passes.
+- Keep browser capabilities, field execution, and submission disabled by default; a private-alpha package does not enable provider automation.
+
+## [0.84.0-alpha.1] - Source checkpoint
+
+### Integrated local workflows
+
+- Preserve the complete November integration in implementation commit `dcad2a2675973fc63cbe01869f0dae31573a90a3` and documentation checkpoint `872d4c57fbae0fa3b638662a1ac7756332dea621`.
+- Add reviewed LinkedIn structured postings, immutable local saving and readiness, candidate selection, and source-bound imports for the seven configured boards.
+- Add candidate search policies, reviewed saved-search capture, recurring read-only discovery, and explicit local preparation receipts that still require full-posting review.
+- Add exact employer handoff, bounded application authority, reviewed native fields/resume upload/Next continuation, separately reviewed final submission, and durable receipts.
+- Add app-open scheduled continuation of already approved applications, next-start runtime capability settings, and authenticated restore preservation through schema `20261108_0040`.
+- Add bundled-browser provisioning and dependency-security maintenance. The November 9 source audit passed 3,359 backend and 1,089 desktop tests; those historical results are not v0.85 package acceptance.
+
 ## [0.82.0-alpha.1] - Unreleased
 
 ### Reviewed LinkedIn Job Identity

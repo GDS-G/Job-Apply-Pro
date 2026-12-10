@@ -1,6 +1,6 @@
 {
   "name": "@job-apply-pro/desktop",
-  "version": "0.84.0-alpha.1",
+  "version": "0.85.0-alpha.1",
   "private": true,
   "description": "Job Apply Pro secure desktop shell",
   "author": "GDS-G",
@@ -11,6 +11,7 @@
     "build": "electron-vite build",
     "package:dir": "electron-builder --config electron-builder.yml --dir --win --x64",
     "package:win": "electron-builder --config electron-builder.yml --win nsis --x64",
+    "package:private-alpha": "electron-builder --config electron-builder.private-alpha.yml --win nsis --x64 --publish never",
     "release:win": "electron-builder --config electron-builder.release.yml --win nsis --x64 --publish never",
     "preview": "electron-vite preview",
     "test": "vitest run",
@@ -34,14 +35,14 @@
     "@types/react-dom": "19.2.4",
     "@vitejs/plugin-react": "5.2.0",
     "axe-core": "4.13.0",
-    "electron": "43.5.0",
-    "electron-builder": "26.15.3",
+    "electron": "43.9.2",
+    "electron-builder": "26.18.0",
     "electron-vite": "5.0.0",
     "jsdom": "30.0.1",
     "oxlint": "1.78.0",
     "prettier": "3.9.6",
     "typescript": "7.0.2",
-    "vite": "7.3.6",
-    "vitest": "4.1.11"
+    "vite": "7.3.8",
+    "vitest": "4.1.12"
   }
 }

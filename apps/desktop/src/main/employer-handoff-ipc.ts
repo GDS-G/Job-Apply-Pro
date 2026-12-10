@@ -49,13 +49,13 @@ function prose(value: unknown): string {
     !value.trim() ||
     value !== value.trim() ||
     value.length > 200 ||
-    /[\u0000-\u001f\u007f-\u009f]/.test(value)
+    /\p{Cc}/u.test(value)
   )
     throw new TypeError("Invalid employer identity.");
   return value;
 }
 function display(value: string): string {
-  return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 500);
+  return value.replace(/\p{Cc}/gu, " ").slice(0, 500);
 }
 function scope(raw: Record<string, unknown>) {
   return {

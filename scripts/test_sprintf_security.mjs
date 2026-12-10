@@ -7,9 +7,18 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 
 const repositoryRoot = process.cwd();
@@ -190,4 +199,65 @@ test("the installed Roarr logger factory uses the installed patched formatter", 
   assert.equal(messages[1].context.request, 1);
   assert.equal(messages[2].message, `width ${" ".repeat(65535)}x`);
   assert.equal(messages[3].message, "literal %.999999f");
+});
+
+test("the installed builder archive extractor accepts the secured tar API", async () => {
+  const tar = appBuilder.require("tar");
+  const { extractArchive } = appBuilder.require("./out/util/electronGet.js");
+  const testRoot = mkdtempSync(path.join(tmpdir(), "jap-builder-tar-"));
+  try {
+    mkdirSync(path.join(testRoot, "source", "payload"), { recursive: true });
+    writeFileSync(
+      path.join(testRoot, "source", "payload", "fixture.txt"),
+      "archive fixture",
+    );
+    const archive = path.join(testRoot, "fixture.tar.gz");
+    await tar.create(
+      { cwd: path.join(testRoot, "source"), file: archive, gzip: true },
+      ["payload"],
+    );
+    await extractArchive(archive, path.join(testRoot, "extracted"));
+    assert.equal(
+      readFileSync(path.join(testRoot, "extracted", "fixture.txt"), "utf8"),
+      "archive fixture",
+    );
+  } finally {
+    rmSync(testRoot, { recursive: true, force: true });
+  }
+});
+
+test("the installed builder ASAR and matcher APIs preserve package inclusion", async () => {
+  const { createPackage, extractFile, listPackage } = await import(
+    pathToFileURL(appBuilder.require.resolve("@electron/asar")).href
+  );
+  const { FileMatcher } = appBuilder.require("./out/fileMatcher.js");
+  const testRoot = mkdtempSync(path.join(tmpdir(), "jap-builder-asar-"));
+  try {
+    const source = path.join(testRoot, "source");
+    mkdirSync(source);
+    writeFileSync(
+      path.join(source, "package.json"),
+      '{"name":"synthetic-fixture"}',
+    );
+    writeFileSync(path.join(source, "index.js"), "export const ready = true;");
+    const archive = path.join(testRoot, "app.asar");
+    await createPackage(source, archive);
+    assert.equal(
+      extractFile(archive, "index.js").toString(),
+      "export const ready = true;",
+    );
+    assert.ok(listPackage(archive).some((value) => value.endsWith("index.js")));
+    const matcher = new FileMatcher(source, testRoot, (value) => value, [
+      "**/*",
+      "!**/*.secret",
+    ]);
+    const include = matcher.createFilter();
+    const included = path.join(source, "index.js");
+    const excluded = path.join(source, "token.secret");
+    writeFileSync(excluded, "synthetic exclusion");
+    assert.equal(include(included, lstatSync(included)), true);
+    assert.equal(include(excluded, lstatSync(excluded)), false);
+  } finally {
+    rmSync(testRoot, { recursive: true, force: true });
+  }
 });

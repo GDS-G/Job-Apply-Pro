@@ -1,6 +1,6 @@
 {
   "name": "job-apply-pro",
-  "version": "0.84.0-alpha.1",
+  "version": "0.85.0-alpha.1",
   "private": true,
   "description": "Local-first job application workflow desktop app",
   "packageManager": "pnpm@11.21.0",
@@ -20,6 +20,7 @@
     "package:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File backend/build_backend.ps1",
     "package:dir": "pnpm package:backend && pnpm build && pnpm --filter @job-apply-pro/desktop package:dir",
     "package:win": "pnpm package:backend && pnpm build && pnpm --filter @job-apply-pro/desktop package:win",
+    "package:private-alpha": "pnpm package:backend && pnpm build && pnpm --filter @job-apply-pro/desktop package:private-alpha",
     "release:win": "pnpm package:backend && pnpm build && pnpm --filter @job-apply-pro/desktop release:win",
     "test": "pnpm -r test && pnpm backend:test",
     "lint": "pnpm -r lint && pnpm backend:lint",

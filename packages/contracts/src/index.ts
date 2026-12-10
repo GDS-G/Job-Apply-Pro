@@ -71,8 +71,8 @@ type ConfigurationDesktopApi = RecurringConfigurationApi &
   ProviderSetupDesktopApi;
 
 export const buildInfo = {
-  name: "Reviewed LinkedIn Saved Jobs and Readiness",
-  version: "0.84.0-alpha.1",
+  name: "Integrated Windows Private Alpha",
+  version: "0.85.0-alpha.1",
   channel: "alpha",
 } as const;
 

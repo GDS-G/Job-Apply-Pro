@@ -35,7 +35,7 @@ function saveInput(args: unknown[]): LinkedInLocalSaveInput {
       !text ||
       text !== text.trim() ||
       text.length > 100 ||
-      /[\u0000-\u001f\u007f-\u009f]/.test(text)
+      /\p{Cc}/u.test(text)
     ) {
       throw new TypeError("Reviewed LinkedIn local save input is invalid.");
     }
